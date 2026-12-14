@@ -1,0 +1,33 @@
+# Version control
+.git/
+
+# Credentials
+.env
+.env.*
+!.env.example
+secrets/
+.aws/
+*.pem
+*.key
+*.csv
+*.json
+
+# Local Python environment
+.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.ruff_cache/
+
+# Terraform infrastructure
+terraform/
+
+# Generated artifacts
+logs/
+dbt/target/
+dbt/dbt_packages/
+dbt/logs/
+*.parquet
+
+# Local data
+data/
