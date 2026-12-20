@@ -38,7 +38,16 @@ class AWSTargetSettings(CDEBiteBaseSettings):
 
 
 class GoogleSettings(CDEBiteBaseSettings):
+    """Configuration for Google Sheets extraction."""
+
+    # Where Python will find the Google credentials.
     google_application_credentials: Path = Path("secrets/google-service-account.json")
+
+    # The unique ID of each spreadsheet.
+    google_restaurant_commission_contracts_id: str
+    google_courier_shifts_incentives_id: str
+    google_support_refunds_disputes_id: str
+    google_marketing_campaigns_promos_id: str
 
 
 class SnowflakeSettings(CDEBiteBaseSettings):
