@@ -515,6 +515,8 @@ This test was successful on the previously configured environment, not an indepe
 | [KPI validation](docs/KPI_VALIDATION.md) | Metric SQL, results, limitations and recommendations |
 | [GHCR deployment runbook](docs/GHCR_IMAGE_DEMO_RUNBOOK.md) | Published image pull, checks, execution and environment restoration |
 | [Project tracker](docs/PROJECT_TRACKER.md) | Original planning and milestone history |
+| [Capstone Project Presentation](docs/CDEBITE_CAPSTONE_PRESENTATION.pptx) | Presentation Slides - pptx version |
+| [Capstone Project Presentation](docs/CDEBITE_CAPSTONE_PRESENTATION.pdf) | Presentation Slides - pdf version |
 
 ---
 
