@@ -4,11 +4,17 @@ FROM apache/airflow:3.4.0
 # Temporarily switch to root to update system packages.
 USER root
 
-# Patch security vulnerabilities inherited from the base image.
+# Install and verify the patched Linux development package.
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends \
-        --only-upgrade linux-libc-dev \
+    && apt-get install -y \
+        --no-install-recommends \
+        --no-remove \
+        --allow-change-held-packages \
+        linux-libc-dev=6.12.122-1+deb13u0+dhi0 \
     && dpkg-query -W linux-libc-dev \
+    && dpkg --compare-versions \
+        "$(dpkg-query -W -f='${Version}' linux-libc-dev)" \
+        ge "6.12.121-1" \
     && apt-get clean \
     && rm -rf /var/lib/apt/lists/*
 
