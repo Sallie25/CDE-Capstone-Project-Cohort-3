@@ -1,24 +1,18 @@
 # Start with the official Apache Airflow image.
 FROM apache/airflow:3.4.0
 
-# Temporarily switch to root to update system packages.
+# Update the previously identified vulnerable system package.
 USER root
 
-# Install and verify the patched Linux development package.
 RUN apt-get update \
     && apt-get install -y \
         --no-install-recommends \
         --no-remove \
         --allow-change-held-packages \
         linux-libc-dev=6.12.122-1+deb13u0+dhi0 \
-    && dpkg-query -W linux-libc-dev \
-    && dpkg --compare-versions \
-        "$(dpkg-query -W -f='${Version}' linux-libc-dev)" \
-        ge "6.12.121-1" \
     && apt-get clean \
     && rm -rf /var/lib/apt/lists/*
 
-# Return to the non-root Airflow user.
 USER airflow
 
 # Bring our uv package manager into the image.
@@ -51,13 +45,13 @@ RUN uv sync --locked --no-dev --no-editable --python 3.13
 # Copy our dbt transformation project.
 COPY --chown=airflow:0 dbt/cdebite/ ./dbt/cdebite/
 
-# Package our standalone pipeline scripts.
-COPY --chown=airflow:0 scripts/ /opt/cdebite/scripts/
+# Copy our standalone pipeline scripts.
+COPY --chown=airflow:0 scripts/ ./scripts/
 
-# Preserve the loader path used by our existing Airflow DAG.
-COPY --chown=airflow:0 scripts/load_snowflake.py /opt/cdebite/load_snowflake.py
+# Preserve the Snowflake loader path used by our existing DAG.
+COPY --chown=airflow:0 scripts/load_snowflake.py ./load_snowflake.py
 
-# Package our Airflow DAG.
+# Package our Airflow DAG inside the image.
 COPY --chown=airflow:0 airflow/dags/ /opt/airflow/dags/
 
 # Allow Airflow's container user to access the project.

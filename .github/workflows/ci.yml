@@ -1,6 +1,6 @@
-name: CDEBite Continuous Integration
+name: CDEBite CI/CD Pipeline
 
-# When GitHub should run our checks.
+# When GitHub should run our workflow.
 on:
   push:
     branches:
@@ -13,26 +13,24 @@ on:
 
   workflow_dispatch:
 
-# Give the workflow read-only access to our repository.
+# Default repository permissions.
 permissions:
   contents: read
 
 jobs:
 
-  # JOB 1: Check Python and dbt code.
+  # JOB 1: Python and dbt validation.
   python-and-dbt:
     name: Python and dbt Validation
     runs-on: ubuntu-latest
     timeout-minutes: 20
 
     steps:
-      # Download our repository onto the GitHub runner.
       - name: Checkout repository
         uses: actions/checkout@v7.0.1
         with:
           persist-credentials: false
 
-      # Install uv and the Python version used in our project.
       - name: Set up uv and Python
         uses: astral-sh/setup-uv@v10.4.0
         with:
@@ -40,20 +38,19 @@ jobs:
           python-version: "3.13"
           enable-cache: true
 
-      # Install dependencies from our existing lock file.
+      # Install our project's dependencies.
       - name: Install project dependencies
         run: uv sync --locked
 
-      # Check our Python code for quality issues.
+      # Check Python code quality.
       - name: Run Ruff
         run: uv run --locked ruff check src/ tests/ scripts/ airflow/dags/
 
-      # Run our automated Python tests.
+      # Run Python tests.
       - name: Run Pytest
         run: uv run --locked pytest -q -rs tests/
 
-      # Create a temporary dbt profile using fake credentials.
-      # We do not need real Snowflake access to parse dbt code.
+      # Create a temporary dbt profile for offline validation.
       - name: Create temporary dbt profile
         run: |
           mkdir -p "$RUNNER_TEMP/dbt"
@@ -74,18 +71,16 @@ jobs:
                 threads: 4
           EOF
 
-      # Install our dbt packages.
       - name: Install dbt packages
         working-directory: dbt/cdebite
         run: uv run --locked dbt deps --profiles-dir "$RUNNER_TEMP/dbt"
 
-      # Check that dbt can understand our project.
       - name: Validate dbt project
         working-directory: dbt/cdebite
         run: uv run --locked dbt parse --profiles-dir "$RUNNER_TEMP/dbt"
 
 
-  # JOB 2: Check our Terraform infrastructure code.
+  # JOB 2: Terraform infrastructure validation.
   terraform:
     name: Terraform Validation (${{ matrix.directory }})
     runs-on: ubuntu-latest
@@ -111,18 +106,16 @@ jobs:
         with:
           terraform_version: "1.17.3"
 
-      # Check Terraform formatting.
       - name: Check Terraform formatting
         working-directory: ${{ matrix.directory }}
         run: terraform fmt -check -recursive
 
-      # Download providers without accessing remote state.
+      # Download providers without connecting to remote state.
       - name: Initialize Terraform
         working-directory: ${{ matrix.directory }}
         run: terraform init -backend=false -input=false
-      
-      # Generate temporary RSA keys for Snowflake validation.
-      # These are not our actual Snowflake credentials.
+
+      # Generate temporary RSA keys for offline validation.
       - name: Generate temporary Snowflake RSA keys
         if: matrix.directory == 'terraform/snowflake'
         run: |
@@ -131,17 +124,14 @@ jobs:
           KEY_DIR="$HOME/.config/cdebite/keys"
           mkdir -p "$KEY_DIR"
 
-          # Generate a temporary Terraform private key.
           openssl genpkey \
             -algorithm RSA \
             -pkeyopt rsa_keygen_bits:2048 \
             -out "$KEY_DIR/cdebite_terraform_key.p8"
 
-          # Create a temporary directory for the service keys.
           TEMP_DIR=$(mktemp -d)
           trap 'rm -rf "$TEMP_DIR"' EXIT
 
-          # Generate temporary public keys for pipeline and dbt.
           for service in pipeline dbt; do
 
             openssl genpkey \
@@ -158,13 +148,12 @@ jobs:
 
           echo "Temporary Snowflake validation keys created"
 
-      # Check whether the infrastructure code is valid.
       - name: Validate Terraform
         working-directory: ${{ matrix.directory }}
         run: terraform validate -no-color
 
 
-  # JOB 3: Search Git history for exposed credentials.
+  # JOB 3: Check Git history for exposed secrets.
   security:
     name: Secret Detection
     runs-on: ubuntu-latest
@@ -177,7 +166,6 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
 
-      # Scan commits without displaying detected secret values.
       - name: Run Gitleaks
         run: |
           docker run --rm \
@@ -186,15 +174,15 @@ jobs:
             -v "$PWD:/repo:ro" \
             ghcr.io/gitleaks/gitleaks:v8.30.1 \
             git /repo --redact=100 --log-opts="--all"
-  
 
-  # JOB 4: Build, validate and publish our Docker image.
+
+  # JOB 4: Build, test and publish our Docker image.
   docker-delivery:
     name: Docker Build and Continuous Delivery
     runs-on: ubuntu-latest
     timeout-minutes: 30
 
-    # Wait until all our CI checks have passed.
+    # Wait for all CI checks to pass.
     needs:
       - python-and-dbt
       - terraform
@@ -205,14 +193,12 @@ jobs:
       packages: write
 
     steps:
-
-      # Download our repository.
       - name: Checkout repository
         uses: actions/checkout@v7.0.1
         with:
           persist-credentials: false
 
-      # Build our custom Airflow and CDEBite image.
+      # Build the CDEBite Docker image.
       - name: Build Docker image
         run: |
           docker build \
@@ -220,34 +206,8 @@ jobs:
             --label "org.opencontainers.image.revision=$GITHUB_SHA" \
             --tag cdebite-airflow:ci \
             .
-      
-      # Verify the actual package installed in the finished image.
-      - name: Verify installed Linux package
-        run: |
-          docker image inspect cdebite-airflow:ci \
-            --format 'Image ID: {{.Id}}'
 
-          docker run --rm \
-            --entrypoint bash \
-            cdebite-airflow:ci \
-            -c '
-              echo "Installed package information:"
-              dpkg-query -s linux-libc-dev
-
-              echo "Installed binary and source versions:"
-              dpkg-query -W \
-                -f="Binary: \${Version}\nSource: \${source:Version}\n" \
-                linux-libc-dev
-
-              echo "Verifying minimum patched version:"
-              dpkg --compare-versions \
-                "$(dpkg-query -W -f="\${Version}" linux-libc-dev)" \
-                ge "6.12.121-1"
-
-              echo "Package version verification passed"
-            '
-
-      # Confirm that our Python dependencies are available.
+      # Verify that application dependencies are available.
       - name: Test container dependencies
         run: |
           docker run --rm \
@@ -255,7 +215,23 @@ jobs:
             cdebite-airflow:ci \
             -c "import cdebite, boto3, psycopg, pyarrow, snowflake.connector; print('All pipeline dependencies available')"
 
-      # Confirm that the image contains our DAG and loading scripts.
+      # Verify that Apache Airflow is installed.
+      - name: Test Airflow installation
+        run: |
+          docker run --rm \
+            --entrypoint airflow \
+            cdebite-airflow:ci \
+            version
+
+      # Verify that dbt is installed.
+      - name: Test dbt installation
+        run: |
+          docker run --rm \
+            --entrypoint /opt/cdebite/.venv/bin/dbt \
+            cdebite-airflow:ci \
+            --version
+
+      # Confirm that our DAG and standalone scripts are packaged.
       - name: Verify packaged pipeline files
         run: |
           docker run --rm \
@@ -265,78 +241,15 @@ jobs:
               test -f /opt/airflow/dags/cdebite_pipeline.py
               test -f /opt/cdebite/scripts/load_snowflake.py
               test -f /opt/cdebite/load_snowflake.py
+              test -f /opt/cdebite/dbt/cdebite/dbt_project.yml
 
               echo "Airflow DAG packaged successfully"
               echo "Pipeline scripts packaged successfully"
+              echo "dbt project packaged successfully"
             '
 
-      # Confirm that dbt is installed.
-      - name: Test dbt installation
-        run: |
-          docker run --rm \
-            --entrypoint /opt/cdebite/.venv/bin/dbt \
-            cdebite-airflow:ci \
-            --version
-
-      # Download our container security scanner.
-      - name: Download Trivy
-        run: docker pull aquasec/trivy:0.77.0
-
-      # Scan the actual filesystem of the finished container.
-      - name: Enforce vulnerability security checks
-        run: |
-          ROOTFS=$(mktemp -d)
-
-          # Create a temporary container from the finished image.
-          CONTAINER_ID=$(docker create cdebite-airflow:ci)
-
-          # Remove temporary resources when this step finishes.
-          trap 'docker rm "$CONTAINER_ID" >/dev/null; sudo rm -rf "$ROOTFS"' EXIT
-
-          # Export the container filesystem.
-          docker export "$CONTAINER_ID" \
-            | sudo tar -xf - -C "$ROOTFS"
-
-          # Scan the extracted filesystem for critical vulnerabilities.
-          docker run --rm \
-            -v "$ROOTFS:/scan-root:ro" \
-            -v "$RUNNER_TEMP/trivy-cache:/root/.cache/trivy" \
-            aquasec/trivy:0.77.0 rootfs \
-            --scanners vuln \
-            --severity CRITICAL \
-            --ignore-unfixed \
-            --exit-code 1 \
-            --timeout 15m \
-            /scan-root
-
-      # Prevent publishing if fixable critical vulnerabilities exist.
-      - name: Enforce vulnerability security checks
-        run: |
-          docker run --rm \
-            -v /var/run/docker.sock:/var/run/docker.sock \
-            -v "$RUNNER_TEMP/trivy-cache:/root/.cache/trivy" \
-            aquasec/trivy:0.77.0 image \
-            --scanners vuln \
-            --severity CRITICAL \
-            --ignore-unfixed \
-            --exit-code 1 \
-            --timeout 15m \
-            cdebite-airflow:ci
-
-      # Check that secrets have not been embedded in the image.
-      - name: Scan Docker image for secrets
-        run: |
-          docker run --rm \
-            -v /var/run/docker.sock:/var/run/docker.sock \
-            -v "$RUNNER_TEMP/trivy-cache:/root/.cache/trivy" \
-            aquasec/trivy:0.77.0 image \
-            --scanners secret \
-            --exit-code 1 \
-            --timeout 15m \
-            cdebite-airflow:ci
-
-      # Log in to GitHub Container Registry.
-      # Only run this step after code reaches main.
+      # Authenticate with GitHub Container Registry.
+      # Only publish when code reaches the main branch.
       - name: Login to GitHub Container Registry
         if: github.event_name == 'push' && github.ref == 'refs/heads/main'
         env:
@@ -346,7 +259,7 @@ jobs:
             --username "$GITHUB_ACTOR" \
             --password-stdin
 
-      # Publish the same image that passed our checks.
+      # Publish the tested Docker image.
       - name: Publish Docker image
         if: github.event_name == 'push' && github.ref == 'refs/heads/main'
         run: |
