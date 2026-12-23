@@ -51,6 +51,15 @@ RUN uv sync --locked --no-dev --no-editable --python 3.13
 # Copy our dbt transformation project.
 COPY --chown=airflow:0 dbt/cdebite/ ./dbt/cdebite/
 
+# Package our standalone pipeline scripts.
+COPY --chown=airflow:0 scripts/ /opt/cdebite/scripts/
+
+# Preserve the loader path used by our existing Airflow DAG.
+COPY --chown=airflow:0 scripts/load_snowflake.py /opt/cdebite/load_snowflake.py
+
+# Package our Airflow DAG.
+COPY --chown=airflow:0 airflow/dags/ /opt/airflow/dags/
+
 # Allow Airflow's container user to access the project.
 RUN chmod -R g=u /opt/cdebite
 

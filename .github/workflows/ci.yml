@@ -221,7 +221,7 @@ jobs:
             --tag cdebite-airflow:ci \
             .
       
-            # Verify the actual package installed in the finished image.
+      # Verify the actual package installed in the finished image.
       - name: Verify installed Linux package
         run: |
           docker image inspect cdebite-airflow:ci \
@@ -255,6 +255,21 @@ jobs:
             cdebite-airflow:ci \
             -c "import cdebite, boto3, psycopg, pyarrow, snowflake.connector; print('All pipeline dependencies available')"
 
+      # Confirm that the image contains our DAG and loading scripts.
+      - name: Verify packaged pipeline files
+        run: |
+          docker run --rm \
+            --entrypoint bash \
+            cdebite-airflow:ci \
+            -ec '
+              test -f /opt/airflow/dags/cdebite_pipeline.py
+              test -f /opt/cdebite/scripts/load_snowflake.py
+              test -f /opt/cdebite/load_snowflake.py
+
+              echo "Airflow DAG packaged successfully"
+              echo "Pipeline scripts packaged successfully"
+            '
+
       # Confirm that dbt is installed.
       - name: Test dbt installation
         run: |
@@ -267,18 +282,32 @@ jobs:
       - name: Download Trivy
         run: docker pull aquasec/trivy:0.77.0
 
-      # Display all high and critical vulnerabilities.
-      - name: Generate vulnerability report
+      # Scan the actual filesystem of the finished container.
+      - name: Enforce vulnerability security checks
         run: |
+          ROOTFS=$(mktemp -d)
+
+          # Create a temporary container from the finished image.
+          CONTAINER_ID=$(docker create cdebite-airflow:ci)
+
+          # Remove temporary resources when this step finishes.
+          trap 'docker rm "$CONTAINER_ID" >/dev/null; sudo rm -rf "$ROOTFS"' EXIT
+
+          # Export the container filesystem.
+          docker export "$CONTAINER_ID" \
+            | sudo tar -xf - -C "$ROOTFS"
+
+          # Scan the extracted filesystem for critical vulnerabilities.
           docker run --rm \
-            -v /var/run/docker.sock:/var/run/docker.sock \
+            -v "$ROOTFS:/scan-root:ro" \
             -v "$RUNNER_TEMP/trivy-cache:/root/.cache/trivy" \
-            aquasec/trivy:0.77.0 image \
+            aquasec/trivy:0.77.0 rootfs \
             --scanners vuln \
-            --severity HIGH,CRITICAL \
-            --exit-code 0 \
+            --severity CRITICAL \
+            --ignore-unfixed \
+            --exit-code 1 \
             --timeout 15m \
-            cdebite-airflow:ci
+            /scan-root
 
       # Prevent publishing if fixable critical vulnerabilities exist.
       - name: Enforce vulnerability security checks
