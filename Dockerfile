@@ -1,6 +1,20 @@
 # Start with the official Apache Airflow image.
 FROM apache/airflow:3.4.0
 
+# Temporarily switch to root to update system packages.
+USER root
+
+# Patch security vulnerabilities inherited from the base image.
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends \
+        --only-upgrade linux-libc-dev \
+    && dpkg-query -W linux-libc-dev \
+    && apt-get clean \
+    && rm -rf /var/lib/apt/lists/*
+
+# Return to the non-root Airflow user.
+USER airflow
+
 # Bring our uv package manager into the image.
 COPY --from=ghcr.io/astral-sh/uv:0.13.13 /uv /uvx /usr/local/bin/
 
