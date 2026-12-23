@@ -220,6 +220,32 @@ jobs:
             --label "org.opencontainers.image.revision=$GITHUB_SHA" \
             --tag cdebite-airflow:ci \
             .
+      
+            # Verify the actual package installed in the finished image.
+      - name: Verify installed Linux package
+        run: |
+          docker image inspect cdebite-airflow:ci \
+            --format 'Image ID: {{.Id}}'
+
+          docker run --rm \
+            --entrypoint bash \
+            cdebite-airflow:ci \
+            -c '
+              echo "Installed package information:"
+              dpkg-query -s linux-libc-dev
+
+              echo "Installed binary and source versions:"
+              dpkg-query -W \
+                -f="Binary: \${Version}\nSource: \${source:Version}\n" \
+                linux-libc-dev
+
+              echo "Verifying minimum patched version:"
+              dpkg --compare-versions \
+                "$(dpkg-query -W -f="\${Version}" linux-libc-dev)" \
+                ge "6.12.121-1"
+
+              echo "Package version verification passed"
+            '
 
       # Confirm that our Python dependencies are available.
       - name: Test container dependencies
