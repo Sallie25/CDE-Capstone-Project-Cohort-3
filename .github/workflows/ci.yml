@@ -1,0 +1,151 @@
+name: CDEBite Continuous Integration
+
+# When GitHub should run our checks.
+on:
+  push:
+    branches:
+      - main
+      - "feature/**"
+
+  pull_request:
+    branches:
+      - main
+
+  workflow_dispatch:
+
+# Give the workflow read-only access to our repository.
+permissions:
+  contents: read
+
+jobs:
+
+  # JOB 1: Check Python and dbt code.
+  python-and-dbt:
+    name: Python and dbt Validation
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    steps:
+      # Download our repository onto the GitHub runner.
+      - name: Checkout repository
+        uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+
+      # Install uv and the Python version used in our project.
+      - name: Set up uv and Python
+        uses: astral-sh/setup-uv@v10.4.0
+        with:
+          version: "0.13.13"
+          python-version: "3.13"
+          enable-cache: true
+
+      # Install dependencies from our existing lock file.
+      - name: Install project dependencies
+        run: uv sync --locked
+
+      # Check our Python code for quality issues.
+      - name: Run Ruff
+        run: uv run --locked ruff check src/ tests/ scripts/ airflow/dags/
+
+      # Run our automated Python tests.
+      - name: Run Pytest
+        run: uv run --locked pytest -q -rs tests/
+
+      # Create a temporary dbt profile using fake credentials.
+      # We do not need real Snowflake access to parse dbt code.
+      - name: Create temporary dbt profile
+        run: |
+          mkdir -p "$RUNNER_TEMP/dbt"
+
+          cat > "$RUNNER_TEMP/dbt/profiles.yml" <<'EOF'
+          cdebite:
+            target: production
+            outputs:
+              production:
+                type: snowflake
+                account: ci-placeholder
+                user: CI_USER
+                password: placeholder
+                role: CDEBITE_DBT_ROLE
+                warehouse: CDEBITE_WH
+                database: CDEBITE_DB
+                schema: STAGING
+                threads: 4
+          EOF
+
+      # Install our dbt packages.
+      - name: Install dbt packages
+        working-directory: dbt/cdebite
+        run: uv run --locked dbt deps --profiles-dir "$RUNNER_TEMP/dbt"
+
+      # Check that dbt can understand our project.
+      - name: Validate dbt project
+        working-directory: dbt/cdebite
+        run: uv run --locked dbt parse --profiles-dir "$RUNNER_TEMP/dbt"
+
+
+  # JOB 2: Check our Terraform infrastructure code.
+  terraform:
+    name: Terraform Validation (${{ matrix.directory }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    strategy:
+      fail-fast: false
+      matrix:
+        directory:
+          - terraform/aws
+          - terraform/google
+          - terraform/snowflake
+          - terraform/state_bucket
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install Terraform
+        uses: hashicorp/setup-terraform@v4
+        with:
+          terraform_version: "1.17.3"
+
+      # Check Terraform formatting.
+      - name: Check Terraform formatting
+        working-directory: ${{ matrix.directory }}
+        run: terraform fmt -check -recursive
+
+      # Download providers without accessing remote state.
+      - name: Initialize Terraform
+        working-directory: ${{ matrix.directory }}
+        run: terraform init -backend=false -input=false
+
+      # Check whether the infrastructure code is valid.
+      - name: Validate Terraform
+        working-directory: ${{ matrix.directory }}
+        run: terraform validate -no-color
+
+
+  # JOB 3: Search Git history for exposed credentials.
+  security:
+    name: Secret Detection
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    steps:
+      - name: Checkout full Git history
+        uses: actions/checkout@v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      # Scan commits without displaying detected secret values.
+      - name: Run Gitleaks
+        run: |
+          docker run --rm \
+            --network none \
+            --user "$(id -u):$(id -g)" \
+            -v "$PWD:/repo:ro" \
+            ghcr.io/gitleaks/gitleaks:v8.30.1 \
+            git /repo --redact=100 --log-opts="--all"
