@@ -28,3 +28,10 @@ airflow/logs/
 dbt/target/
 dbt/dbt_packages/
 dbt/logs/
+
+# Additional credentials and Terraform plan artifacts
+*.p8
+.aws/
+*.tfplan
+
+airflow/config/airflow.cfg
