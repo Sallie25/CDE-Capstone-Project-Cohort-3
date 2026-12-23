@@ -2,8 +2,8 @@
 
 **Purpose:** Demonstrate that the CDEBite data pipeline works using a Docker image downloaded from GitHub Container Registry (GHCR), rather than rebuilding it from local source code.
 
-**Owner:** Salome Gabriel (Sallie25)  
-**First successful end-to-end registry test:** 23 December 2026, approximately 11:15–11:17 AM WAT; 7/7 tasks succeeded in 1 minute 35 seconds.  
+**Owner:** Salome Gabriel (Sallie25)
+**First successful end-to-end registry test:** 23 December 2026, approximately 11:15–11:17 AM WAT; 7/7 tasks succeeded in 1 minute 35 seconds.
 **Suggested repository location for this document:** `docs/GHCR_IMAGE_DEMO_RUNBOOK.md`
 
 ---
