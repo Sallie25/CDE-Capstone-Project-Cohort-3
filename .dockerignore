@@ -1,33 +1,42 @@
-# Version control
-.git/
+.git
+.gitignore
+.venv
+**/.venv
+**/__pycache__
+**/*.pyc
+.pytest_cache
+.ruff_cache
 
 # Credentials
 .env
 .env.*
-!.env.example
+**/.env
+**/.env.*
 secrets/
+**/secrets/
 .aws/
-*.pem
-*.key
-*.csv
-*.json
+**/.aws/
+**/*.p8
+**/*.pem
+**/*.key
+**/profiles.yml
 
-# Local Python environment
-.venv/
-__pycache__/
-*.py[cod]
-.pytest_cache/
-.ruff_cache/
-
-# Terraform infrastructure
+# Terraform
 terraform/
+**/.terraform/
+**/*.tfstate*
+**/*.tfvars
 
-# Generated artifacts
-logs/
-dbt/target/
-dbt/dbt_packages/
-dbt/logs/
-*.parquet
+# Airflow-generated files
+airflow/logs/
 
-# Local data
+# dbt-generated files
+**/target/
+**/dbt_packages/
+**/logs/
+**/.user.yml
+
+# Documentation and local data
+docs/
 data/
+**/*.parquet

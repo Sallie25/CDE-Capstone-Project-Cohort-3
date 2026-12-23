@@ -33,3 +33,5 @@ dbt/logs/
 *.p8
 .aws/
 *.tfplan
+
+airflow/config/airflow.cfg
