@@ -120,6 +120,43 @@ jobs:
       - name: Initialize Terraform
         working-directory: ${{ matrix.directory }}
         run: terraform init -backend=false -input=false
+      
+      # Generate temporary RSA keys for Snowflake validation.
+      # These are not our actual Snowflake credentials.
+      - name: Generate temporary Snowflake RSA keys
+        if: matrix.directory == 'terraform/snowflake'
+        run: |
+          umask 077
+
+          KEY_DIR="$HOME/.config/cdebite/keys"
+          mkdir -p "$KEY_DIR"
+
+          # Generate a temporary Terraform private key.
+          openssl genpkey \
+            -algorithm RSA \
+            -pkeyopt rsa_keygen_bits:2048 \
+            -out "$KEY_DIR/cdebite_terraform_key.p8"
+
+          # Create a temporary directory for the service keys.
+          TEMP_DIR=$(mktemp -d)
+          trap 'rm -rf "$TEMP_DIR"' EXIT
+
+          # Generate temporary public keys for pipeline and dbt.
+          for service in pipeline dbt; do
+
+            openssl genpkey \
+              -algorithm RSA \
+              -pkeyopt rsa_keygen_bits:2048 \
+              -out "$TEMP_DIR/${service}.p8"
+
+            openssl pkey \
+              -in "$TEMP_DIR/${service}.p8" \
+              -pubout \
+              -out "$KEY_DIR/cdebite_${service}_key.pub"
+
+          done
+
+          echo "Temporary Snowflake validation keys created"
 
       # Check whether the infrastructure code is valid.
       - name: Validate Terraform
