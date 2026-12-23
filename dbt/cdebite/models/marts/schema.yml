@@ -1,0 +1,26 @@
+version: 2
+
+models:
+  - name: fct_orders
+    description: >
+      One record per order containing financial,
+      operational and delivery performance measures.
+
+    columns:
+      - name: order_id
+        description: Unique business identifier for an order.
+        data_tests:
+          - not_null
+          - unique
+
+      - name: order_status
+        data_tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values:
+                  - delivered
+                  - cancelled
+                  - placed
+                  - picked_up
+                  - preparing
