@@ -1,78 +1,129 @@
-# CDEBite — end-to-end architecture
+# CDEBite — End-to-end architecture
 
-![CDEBite Architecture](CDEBite_architecture.png)
+![CDEBite Architecture](CDEBITE_architecture.png)
 
+[Download the editable Draw.io architecture diagram](CDEBITE_architecture.drawio)
+
+Open the downloaded file in [Draw.io](https://app.diagrams.net/) to view or edit the diagram.
 
 ## Architecture overview
 
-CDEBite combines operational, event and business data from three source systems. Apache Airflow coordinates Python extraction and loading tasks on a local Docker Compose installation. AWS S3 stores raw data as Parquet, while Snowflake stores and processes the analytical data. dbt defines the transformations, tests, snapshots and business metrics; Snowflake executes the transformation SQL.
+This diagram shows how data moves from the three original sources to the final tables and business metrics in Snowflake.
+
+I used Apache Airflow to control when the pipeline tasks run and in what order. Python collects and loads the data. Amazon S3 stores the original data as Parquet files. Snowflake stores the data for analysis and runs the SQL that dbt provides.
+
+Airflow and Python run locally on my laptop using Docker Compose. The S3 storage and Snowflake warehouse run in the cloud.
 
 ### Data sources
 
-| Source | Datasets | Extraction approach |
+| Source | Number of datasets | How I collect the data |
 |---|---:|---|
-| Supabase PostgreSQL | 6 | Python/psycopg; watermark-based incremental extraction |
-| AWS S3 | 2 | Python/boto3; incremental object extraction and Parquet preparation |
-| Google Sheets | 4 | Google Sheets API; content-hash-based extraction |
+| Supabase PostgreSQL | 6 | Python uses psycopg to connect to PostgreSQL. A watermark (a saved bookmark of the last processed timestamp) helps collect new and updated records. |
+| AWS S3 | 2 | Python uses boto3 to find and collect new S3 files and prepare the Parquet data. |
+| Google Sheets | 4 | Python uses the Google Sheets API to read the spreadsheets. A content hash (a digital fingerprint of the sheet) helps avoid uploading a sheet again when its contents have not changed. |
 | **Total** | **12** | |
 
-PostgreSQL provides users, restaurants, orders, order items, payments and couriers. S3 provides app events and driver GPS pings. Google Sheets provides restaurant commission contracts, courier shifts and incentives, support refunds and disputes, and marketing campaigns and promotions.
+PostgreSQL contains users, restaurants, orders, order items, payments and couriers.
 
-### Processing flow
+S3 contains app events and driver GPS pings (location records sent by couriers).
 
-1. The Airflow DAG schedules and coordinates extraction from the three sources in parallel.
-2. Python prepares and writes Parquet data to the destination S3 raw data lake in Stockholm (eu-north-1).
-3. The local Python Snowflake loader issues SQL commands to read the Parquet files through external stages backed by the S3 storage integration, loading the RAW tables.
-4. dbt cleans, joins, deduplicates and models the RAW data into STAGING, INTERMEDIATE and MARTS.
-5. dbt snapshots track historical changes to restaurants and commission contracts. The snapshot branch is separate from the main transformation path; the diagram does not imply that every mart depends on snapshots.
-6. Elementary records data quality and run-observability information. dbt tests are executed as part of the build.
-7. The semantic layer defines business metrics over the analytical marts. MetricFlow queries were validated against Snowflake; a dashboard is optional future work.
+Google Sheets contains restaurant commission contracts, courier shifts and incentives, support refunds and disputes, and marketing campaigns and promotions.
 
-## Deployment boundaries
+### How data moves through the platform
 
-| Environment | Responsibility |
+1. **Start the pipeline:** The Airflow DAG (a group of connected tasks) starts the three Python extraction tasks. These tasks can run at the same time.
+2. **Save the raw data:** Python collects the data and saves it as Parquet files in the destination S3 bucket in Stockholm, Sweden (`eu-north-1`).
+3. **Load Snowflake:** The local Python loader sends SQL instructions to Snowflake. Snowflake reads the S3 files through external stages and loads them into the RAW tables. An external stage points to the files, and a storage integration allows Snowflake to access them securely.
+4. **Clean and model the data:** dbt tells Snowflake how to clean values, remove unwanted repeated versions, join related records and create tables for analysis. This happens in three main layers:
+   - **STAGING:** Clean the data and make its format consistent.
+   - **INTERMEDIATE:** Keep the current records, combine related data and apply business rules.
+   - **MARTS:** Create the final tables that analysts can use to answer business questions.
+5. **Keep historical records:** dbt snapshots keep old and new versions of restaurant and commission contract records. This is a separate branch of the data flow. Not every MARTS model depends on a snapshot.
+6. **Check data quality:** dbt runs data tests during the build. Elementary records information about model runs and data quality so problems can be investigated.
+7. **Make business metrics available:** The dbt semantic layer defines how to calculate business metrics, such as total orders and cancellation rate. MetricFlow queries were tested against Snowflake. An interactive dashboard is a possible future improvement.
+
+## Where each part of the system runs
+
+| Environment | What runs or is stored there |
 |---|---|
-| Local Docker Compose | Airflow API server, scheduler, DAG processor, Celery worker, triggerer, PostgreSQL metadata database and Redis broker; Python extractors, loader and dbt CLI |
-| AWS cloud | S3 destination data lake, access policies and Terraform remote state |
-| Snowflake cloud | Storage integration, external stages, RAW and CONTROL schemas, warehouse compute, transformed data, snapshots and Elementary artifacts |
-| GitHub | Source control, automated checks, image build and publishing to GitHub Container Registry |
+| Local Docker Compose | Airflow API server, scheduler, DAG processor, Celery worker, triggerer, PostgreSQL metadata database and Redis broker. The Python extractors, Snowflake loader and dbt command-line tool also run in the local environment. |
+| AWS cloud | The destination S3 bucket where raw data is stored, access permissions and Terraform state (the saved record of cloud resources managed by Terraform). |
+| Snowflake cloud | The storage integration, external stages, RAW and CONTROL schemas, virtual warehouse (SQL compute power), transformed tables, snapshots and Elementary records. |
+| GitHub | Project code, automated checks, Docker image building and publishing to GitHub Container Registry (GHCR). |
 
-Airflow and dbt send instructions to Snowflake; Snowflake executes the SQL. The Airflow PostgreSQL metadata database is not the Supabase PostgreSQL business-data source. The destination S3 data lake is separate from the upstream S3 source.
+### Important differences
+
+- Airflow manages the tasks. dbt provides the transformation instructions. Snowflake runs the SQL using its cloud virtual warehouse, not my laptop.
+- Airflow uses its own PostgreSQL database to store information about its tasks and runs. This is not the Supabase PostgreSQL database that contains the original food delivery data.
+- The original S3 bucket is a data source. The destination S3 bucket belongs to the platform I built and stores the collected raw data.
 
 ## Orchestration
 
-- DAG: `cdebite_data_pipeline`
-- Schedule: daily at 06:00 WAT
-- Three parallel extraction tasks; RAW loading waits for all three to succeed.
-- RAW loading is followed by dbt build and the completion task.
-- Task retry policies and logging are configured; simulated failure recovery and external alert delivery have not been independently demonstrated.
-- The local runtime must be running for automatic scheduling to take place.
+The Airflow DAG is named `cdebite_data_pipeline`. It is scheduled to run every day at **06:00 WAT**.
 
-## Infrastructure, security and delivery
+Here is the order of the tasks:
 
-- Terraform manages AWS, Google and Snowflake infrastructure, with remote state stored in S3.
-- AWS source and target profiles, Google service account credentials and Snowflake RSA key-pair authentication are supplied at runtime. Credentials are kept outside the image and are not included in this document.
-- Separate Snowflake pipeline and dbt roles are used for loading and transformations.
-- GitHub Actions automates Python linting/testing, Terraform validation, dbt parsing, secret detection, Docker build and smoke checks. The image is published to GHCR.
-- The published image was pulled and successfully executed end-to-end on the existing configured environment. This is not a proof of a completely fresh installation.
-- A comprehensive container vulnerability scan is not claimed.
+1. Start the pipeline.
+2. Extract data from PostgreSQL, S3 and Google Sheets (three tasks can run together).
+3. Wait for all three extraction tasks to succeed, then load the data into Snowflake RAW.
+4. Run dbt build to transform and test the data.
+5. Mark the pipeline as complete.
 
-See the [GHCR image demonstration runbook](GHCR_IMAGE_DEMO_RUNBOOK.md) for repeatable pull, validation, execution and restoration steps.
+I configured Airflow to retry a failed task twice, with a three-minute wait between retries. If the task still fails, Airflow records the error in its logs and sends an email notification through Gmail SMTP.
 
-## Validation snapshot
+I tested this feature by deliberately failing a separate test task. Airflow retried the task twice and successfully sent an email after the final failure.
 
-| Measure | Observed result |
+### Failure Notification Flow
+
+Airflow sends an automatic email when a task fails after all its retries.
+
+```mermaid
+flowchart TD
+    A[Airflow task fails] --> B[Retry the task]
+    B --> C{Task successful?}
+    C -->|Yes| D[Continue the pipeline]
+    C -->|No, retries remain| B
+    C -->|No, all retries used| E[Failure callback]
+    E --> F[Record error in Airflow logs]
+    E --> G[Send email through Gmail SMTP]
+    G --> H[Data engineer receives alert]
+```
+
+The SMTP connection stores the email connection details, while an Airflow variable stores the recipient's email address. No email passwords are stored in the project source code.
+
+This notification system requires Airflow to be running. An independent monitoring service is needed to detect when Airflow itself is unavailable.
+
+Airflow must stay running locally for the daily schedule to work.
+
+## Infrastructure, security and image publishing
+
+- **Terraform:** Creates and manages the AWS, Google and Snowflake cloud resources using code. Its state is stored remotely in S3.
+- **Secure access:** I use separate AWS profiles for source and destination access, Google service account credentials and Snowflake RSA key-pair authentication. These private credentials are supplied when the application runs, not stored inside the Docker image or written in this document.
+- **Snowflake permissions:** Separate Snowflake pipeline and dbt roles are used for loading and transforming data.
+- **GitHub Actions:** Automatically checks Python code and tests, validates Terraform, checks whether dbt can read the project, checks for secrets, builds the Docker image and runs smoke checks (quick tests of the packaged application). The image is published to GHCR.
+- **Image testing:** I downloaded the published image and ran the complete pipeline successfully in my existing configured environment. I have not tested it on a completely new computer.
+- **Image security:** A complete container vulnerability scan (a check for known security weaknesses in the packaged software) has not been demonstrated.
+
+See the [GHCR image demonstration runbook](GHCR_IMAGE_DEMO_RUNBOOK.md) for the steps to download the image, check it, run the pipeline and return to the original environment.
+
+## Validation results
+
+These are the recorded results from the project build and validation.
+
+| What I checked | Recorded result |
 |---|---:|
 | RAW source datasets | 12 |
 | RAW records | 235,793 |
-| Parquet files at ingestion reconciliation | 77 |
-| Orders in fact table | 15,500 |
-| Unique GPS ping facts | 79,241 |
-| App session facts | 15,500 |
-| dbt models (including 30 Elementary package models) | 73 |
+| Parquet files at ingestion reconciliation (when I compared the loaded files and records) | 77 |
+| Orders in the final order fact table | 15,500 |
+| Unique GPS pings in the final GPS fact table | 79,241 |
+| App sessions in the final session fact table | 15,500 |
+| dbt models (43 project models plus 30 Elementary package models) | 73 |
 | dbt snapshots | 2 |
 | dbt semantic models | 2 |
-| dbt metrics | 15 |
-| Registry-image end-to-end run | 7/7 successful tasks |
+| dbt business metrics | 15 |
+| Pipeline run using the published Docker image | 7 out of 7 tasks succeeded |
 
-These are historical evidence counts from the project build, not permanent limits. A later run can change them when legitimate source data arrives. Stable counts and unique fact keys were verified on repeated runs with unchanged source data.
+These numbers describe the recorded build; they are not fixed limits. The counts can increase or change when new or updated source data arrives.
+
+I confirmed that running the pipeline again with unchanged source data kept the recorded counts stable and the fact table IDs unique.

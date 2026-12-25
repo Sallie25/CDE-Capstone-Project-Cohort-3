@@ -1,12 +1,12 @@
 # CDEBite | Unified Food Delivery Data Platform
 
-An end-to-end data engineering platform that unifies transactional, application, courier and commercial data from three independent source systems into a trusted, analytics-ready Snowflake warehouse.
+CDEBite is a data platform for a food delivery business. It brings data from three different places into one Snowflake database, cleans it, connects related records and makes it ready for business reports.
 
-**Built by:** Salome Gabriel (Sallie25) — Consulting Data Engineer, solo implementation.
+**Built by:** Salome Gabriel (Sallie25) — Consulting Data Engineer
 
-**Project scope:** CDEBite food delivery operations across Lisbon, Porto, Braga and Coimbra, Portugal.
+**Project scope:** CDEBite is a food delivery company headquartered in Lisbon, Portugal. It connects customers, restaurants and delivery couriers across Lisbon, Porto, Braga and Coimbra.
 
-**Implementation evidence:** December 2026.
+**Project results recorded:** December 2026.
 
 | 12 datasets | 235,793 raw rows | 77 Parquet files | 43 project dbt models | 15 business metrics |
 |---|---|---|---|---|
@@ -30,64 +30,74 @@ An end-to-end data engineering platform that unifies transactional, application,
 
 ## Business problem
 
-CDEBite connects customers, restaurants and delivery couriers through a food delivery application. Its data is distributed across a relational database, cloud event files and manually maintained spreadsheets. This makes it difficult to reconcile payments, estimate order profitability, understand delivery delays and measure marketing performance.
+CDEBite is a food delivery business. Customers use an app to order food from restaurants, and couriers deliver it to them.
 
-The platform addresses four business questions:
+The business keeps its information in three different places: a PostgreSQL database, files in AWS S3 and Google Sheets. Because the information is spread out, it is hard to answer important business questions.
 
-| Problem | What the platform provides |
+| Business question | How this project helps |
 |---|---|
-| Unclear order profitability | Order-level payment attempts, refunds, applicable commissions and estimated courier costs |
-| Unexplained delivery delays | Order lifecycle durations, courier GPS readings and restaurant performance summaries |
-| Unverified marketing performance | Session-level funnel milestones, promo-code usage and repeat-order analysis |
-| Inconsistent reporting | Typed, standardized data, deduplicated current records, history, data tests and documented metrics |
+| How much money does CDEBite make or spend on orders? | Brings together payments, refunds, restaurant commissions and estimated courier costs for each order. |
+| Why do some deliveries take longer than others? | Calculates food preparation and delivery times and makes courier location data available for analysis. |
+| Are marketing campaigns and promo codes effective? | Groups app activities into sessions, tracks the steps customers take towards placing an order, and supports analysis of promo code use and repeat orders. |
+| Can the different teams trust the same numbers? | Cleans data, removes repeated versions from the final models, checks the results and defines shared business metrics. |
 
-The goal is to create a dependable data foundation for Finance, Operations, Marketing and downstream analytics. The original requirements are in [the project brief](docs/project_description.md). The brief has conflicting headquarters references; the implementation focuses on the specified Portuguese operational cities.
+The goal is to give the Finance, Operations and Marketing teams one place to get reliable information for making decisions.
+
+Read the [project brief](docs/project_description.md) for the original requirements.
 
 ## Architecture
 
-![CDEBite implemented architecture](docs/CDEBite_architecture.png)
+![CDEBite implemented architecture](docs/CDEBITE_architecture.png)
 
 [Architecture explanation](docs/ARCHITECTURE.md)
 
-The platform follows an extract, load and transform (ELT) approach:
+An architecture diagram is a picture showing the parts of a system and how they work together.
 
-1. Apache Airflow triggers three Python extraction tasks in parallel.
-2. Extractors write raw Parquet data with ingestion metadata to a single destination S3 data lake in Stockholm, Sweden (`eu-north-1`).
-3. Snowflake reads the landed files through external stages using a storage integration. The local Python loader issues `COPY INTO` commands to load the RAW tables.
-4. dbt instructs Snowflake to clean, deduplicate, enrich and model the data in STAGING, INTERMEDIATE and MARTS.
-5. Snapshots track changes to restaurants and commission contracts; Elementary records data-quality and run artifacts.
-6. The dbt semantic layer defines reusable business metrics over the facts. MetricFlow and SQL provide analytics access.
+I used the ELT method: **Extract, Load and Transform**. This means I collect data, store and load it into Snowflake, and then clean and organise it.
 
-Airflow and the Python runtime are local Docker containers; raw storage and the Snowflake warehouse are in the cloud. Snowflake SQL executes in the virtual warehouse, not on the laptop. Snowflake is hosted in AWS Cape Town; the original S3 data source is in Frankfurt, separate from the destination lake. The Airflow metadata PostgreSQL database is separate from the Supabase business database.
+Here is how the system works from beginning to end:
+
+1. Airflow starts three Python tasks at the same time to collect data from PostgreSQL, S3 and Google Sheets.
+2. The Python scripts save the collected data as Parquet files in one AWS S3 bucket in Stockholm, Sweden (`eu-north-1`). Parquet is a file format that stores data by column and is useful for analytics.
+3. Snowflake uses an external stage (a pointer to the S3 files) and a storage integration (a secure way to access S3 without putting AWS keys in SQL). A Python loader sends `COPY INTO` commands to Snowflake to load the files into RAW tables.
+4. dbt tells Snowflake which SQL statements to run. The statements clean the data in STAGING, combine and prepare it in INTERMEDIATE, and build business-ready tables in MARTS.
+5. dbt snapshots keep older versions of restaurant and commission contract records. Elementary helps track data tests and pipeline runs.
+6. The dbt semantic layer defines how business metrics should be calculated. MetricFlow and SQL can then use those definitions to answer business questions.
+
+**Where the tools run:** Airflow and Python run on my laptop using Docker. Amazon S3 stores the files in the cloud. Snowflake runs the SQL in its cloud virtual warehouse, not on my laptop.
+
+The source S3 files are in Frankfurt, the destination S3 bucket is in Stockholm, and Snowflake is hosted on AWS in Cape Town. Airflow also has its own PostgreSQL database for tracking jobs, which is separate from the Supabase database containing business data.
 
 ## Technology stack
 
-| Tool | Responsibility and reason for selection |
+| Tool | What it does and why I used it |
 |---|---|
-| Python 3.13, uv | Custom extraction and loading; repeatable dependency installation through a lockfile |
-| psycopg | Read-only PostgreSQL source connectivity |
-| boto3, PyArrow | AWS S3 access, Parquet preparation and metadata-aware ingestion |
-| Google Sheets API | Programmatic extraction of manually maintained business data |
-| Amazon S3 | Durable raw object storage; Parquet supports typed, columnar analytics |
-| Snowflake | Central cloud analytical warehouse; separates storage from compute |
-| dbt Core 1.12.8, dbt-snowflake 1.12.6 | Version-controlled SQL transformations, tests, snapshots and metrics |
-| Elementary | dbt data-quality/run observability artifacts |
-| MetricFlow | Consistent semantic metric queries |
-| Apache Airflow 3.4.0 | Scheduled workflow dependencies, parallel extraction, retries and task logging |
-| PostgreSQL 16, Redis 7.2 | Airflow metadata database and Celery task broker |
-| Docker, Docker Compose | Reproducible local runtime and containerized application |
-| Terraform | Repeatable AWS, Google and Snowflake infrastructure configuration and remote state |
-| GitHub Actions, GHCR | Automated checks, image build and registry delivery |
-| Ruff, pytest | Python linting and automated unit tests |
-| Draw.io | Editable architecture, ERD, dimensional modeling and lineage documentation |
+| Python 3.13, uv | Python collects and loads data. uv installs the project's required Python packages using a lockfile so the same versions can be installed again. |
+| psycopg | Connects Python to PostgreSQL so the extractor can read the source data. |
+| boto3, PyArrow | boto3 connects Python to AWS. PyArrow helps read and write Parquet files. |
+| Google Sheets API | Allows Python to read the business spreadsheets automatically. |
+| Amazon S3 | Stores the raw files in the cloud so they can be loaded again if needed. |
+| Snowflake | Stores the data and runs SQL for analysis. Its compute power can be turned off separately from its storage. |
+| dbt Core 1.12.8, dbt-snowflake 1.12.6 | Organises SQL models, tests, snapshots and metrics so the steps used to prepare the data are repeatable. |
+| Elementary | Tracks dbt test results and model runs so data problems are easier to find. |
+| MetricFlow | Runs queries using the metric definitions in dbt, so people can calculate metrics the same way. |
+| Apache Airflow 3.4.0 | Schedules the pipeline, runs independent tasks together, waits for earlier tasks, and retries failed tasks. |
+| PostgreSQL 16, Redis 7.2 | PostgreSQL stores Airflow's task and run information. Redis helps send tasks to the Celery workers. |
+| Docker, Docker Compose | Packages the application and runs the services together in a consistent environment. |
+| Terraform | Creates and manages cloud resources with code, including the saved record of those resources (Terraform state). |
+| GitHub Actions, GHCR | Automatically checks changes, builds the Docker image and publishes it to GitHub Container Registry (GHCR). |
+| Ruff, pytest | Ruff checks Python code for style and other issues. pytest runs automated tests. |
+| Draw.io | Creates editable architecture, relationship, dimensional model and data flow diagrams. |
 
 ## Data sources and profiling
 
-Before transformation, reusable profilers inspected source schemas, data types, row counts, nullable columns and Parquet metadata. The PostgreSQL inspection confirmed six source tables, six primary keys, five foreign keys and one unique email constraint. Google Sheets were inspected independently rather than assumed to follow a relational database schema.
+Data profiling means looking closely at the original data before cleaning it. I wrote Python scripts to check the tables, column names, data types (such as text, numbers and dates), row counts, missing values and information about the Parquet files.
+
+In PostgreSQL, I confirmed six business tables, six primary keys (one unique identifier per table), five foreign keys (links to other tables) and a rule that prevents duplicate email addresses. I inspected Google Sheets separately because spreadsheets do not enforce the same database rules.
 
 ### Source inventory
 
-These are historical reconciliation counts from the implemented pipeline; subsequent legitimate source updates can change them.
+These are the row counts recorded when I checked the running pipeline. They may change when the source data changes.
 
 | Source system | Dataset | RAW rows |
 |---|---|---:|
@@ -107,79 +117,91 @@ These are historical reconciliation counts from the implemented pipeline; subseq
 
 ### What profiling and validation revealed
 
-| Observation | Why it matters |
+| What I found | Why this matters |
 |---|---|
-| PostgreSQL IDs are UUIDs and monetary fields use decimal types. Some relationships and lifecycle timestamps are optional. | Preserve identifier integrity, monetary precision and meaningful missing values. |
-| An order can have multiple item lines and payment attempts; 17,327 payment records exist for 15,500 orders. | Counting payment attempts as orders or summing failed attempts as collected money would distort reporting. |
-| The four business spreadsheets contain text-based inputs representing dates, timestamps, percentages and monetary values. | Native numeric and date comparisons require controlled type conversion. |
-| GPS data contains 80,073 rows but only 79,241 distinct ping IDs. | 832 extra versions could overcount courier activity if treated as distinct pings. |
-| 220 of 662 support tickets have an order ID that cannot be matched to the order dataset. | An unmatched ticket must not be silently attached to another order. |
-| Contract terms and courier compensation vary by effective date or shift period. | Matching only on restaurant or courier ID is insufficient for cost estimation. |
-| Promo code alone does not establish a unique campaign relationship. | Campaign validity and business context require consideration. |
-| App events are individual actions rather than one row per session. | Funnel performance requires grouping events into sessions. |
+| PostgreSQL uses UUIDs (unique IDs) and decimal numbers for money. Some fields, such as courier assignments and delivery times, can be empty. | We must keep the original IDs, exact money values and genuinely missing information. |
+| There were 17,327 payment records for 15,500 orders. One order may also contain several food items. | We must not count every payment attempt or item as a separate order, or count failed payments as money received. |
+| Some spreadsheet values were stored as text, even when they represented dates, percentages or money. | We need to convert them into the correct data types before doing calculations. |
+| There were 80,073 GPS rows but only 79,241 different ping IDs. | The 832 extra versions could make courier activity look higher than it really is. |
+| 220 of the 662 support tickets had order IDs that did not match any order in the data. | We must not link those tickets or refunds to an unrelated order. |
+| Restaurant commission contracts and courier shift payments depend on dates or times. | We must check when an order happened, not just the restaurant or courier ID. |
+| A promo code may belong to more than one campaign. | We must check the campaign's dates and other rules before deciding which promotion applies. |
+| App events record individual actions, not whole visits to the app. | We need to group events by session ID to study how a visit progresses. |
 
-The pipeline was designed to guard against inconsistent casing, whitespace, blank strings, malformed spreadsheet conversions, repeated file loads and late-arriving source events. A guard does not imply that every possible issue was observed in the data. Source values are not edited in place.
+I also added rules to detect extra spaces, mixed letter case, blank text, failed conversions, repeated file loads and events arriving late. These rules help prevent problems; they do not mean every possible problem was found during profiling.
+
+I did not edit the original source data.
 
 ## Data cleaning and transformation
 
-The RAW layer preserves source values and repeated versions for auditability. Cleaning is performed downstream in dbt; it does not rewrite the source databases or spreadsheets.
+I kept the original values and repeated versions in RAW so I could check what was received from the sources later. All cleaning happens in dbt after loading the data into Snowflake.
 
-| Cleaning or transformation | Implemented treatment |
+| What needed cleaning or changing | What I did |
 |---|---|
-| Extra whitespace | Applied `TRIM` to identifiers, names, email, phone and selected descriptive fields. |
-| Blank text | Applied `NULLIF(TRIM(value), '')` to turn blank strings into real NULL values. |
-| Inconsistent casing | Lowercased emails, city, status, vehicle, cuisine, platform and other selected categorical fields; uppercased payment currency codes. |
-| Identifiers | Standardized ID text without inventing IDs or relationships; kept source UUID semantics. |
-| Spreadsheet amounts and rates | Used `TRY_TO_DECIMAL(..., 18, 4)` to type commissions, fees, refunds, discounts, minimum subtotals and courier rates. |
-| Spreadsheet dates and timestamps | Used `TRY_TO_DATE` and `TRY_TO_TIMESTAMP_NTZ` for contract, campaign, shift and support fields. |
-| Conversion failures | Kept original `*_raw` fields alongside converted values so nonblank unparseable inputs can be tested. The conversion test passed on the recorded build. |
-| Missing optional data | Preserved NULLs instead of filling missing courier assignments, lifecycle times or costs with invented values. |
-| Repeated source IDs | Current-record models select the retained version per business identifier; source-record counts and RAW history support investigation. |
-| GPS repetitions | Deduplicated by ping ID in the current-record/fact flow; 79,241 unique GPS facts remained. |
-| Payment retries | Aggregated attempts by order; kept failed and successful counts and amounts separate. Currency-aware reporting avoids mixing currencies. |
-| Support refunds | Matched tickets to orders, preserved unmatched tickets with an `is_order_matched` flag and excluded unmatched amounts from order refund summaries. |
-| One-to-many detail | Aggregated order items, payments and refunds before enriching the order fact to preserve one row per order. |
-| Historical contract and shift rules | Used relevant IDs and periods to match commission contracts and courier shifts; kept match counts and missing-cost estimates visible. |
-| Delivery lifecycle | Derived preparation, transit and total delivery durations from order milestones. |
-| Event processing | Consolidated app events into session-level funnel milestones, flags and counts. |
-| Historical tracking | Used SCD Type 2 snapshots to preserve restaurant and commission-contract versions. |
+| Extra spaces | Used `TRIM` to remove spaces around IDs, names, emails, phone numbers and selected text fields. |
+| Blank text | Used `NULLIF(TRIM(value), '')` to turn empty strings into NULL (missing value). |
+| Mixed uppercase and lowercase letters | Made fields such as email, city, status, vehicle, cuisine and platform lowercase. Made currency codes uppercase. |
+| IDs | Cleaned the ID text without making up new IDs or relationships. Preserved the original UUID identifiers. |
+| Spreadsheet amounts and rates | Used `TRY_TO_DECIMAL(..., 18, 4)` to turn text into decimal numbers for commissions, fees, refunds, discounts, minimum subtotals and courier rates. |
+| Spreadsheet dates and times | Used `TRY_TO_DATE` and `TRY_TO_TIMESTAMP_NTZ` to convert dates and times in contracts, campaigns, shifts and support records. |
+| Failed conversions | Kept the original `*_raw` fields so tests could detect values that could not be converted. The conversion test passed in the recorded build. |
+| Missing optional values | Kept NULL for missing courier assignments, order times or costs instead of guessing their values. |
+| Repeated source IDs | Selected one current version per business ID in the intermediate models. Kept source record counts and earlier versions in RAW for checking. |
+| Repeated GPS pings | Removed extra versions from the final GPS flow using ping IDs. The final GPS fact has 79,241 unique pings. |
+| Payment retries | Grouped payment attempts by order ID and kept successful and failed payments separate. Kept currency information so amounts in different currencies are not added together incorrectly. |
+| Support refunds | Linked support tickets to orders using order IDs. Kept unmatched tickets and marked them with `is_order_matched`. Did not add unmatched refunds to order totals. |
+| Orders with several related rows | Summarised order items, payments and refunds before joining them to orders, so the final order table still has one row per order. |
+| Commission and courier costs | Matched contracts and shifts using IDs and the relevant dates or times. Kept match counts and missing cost estimates visible. |
+| Delivery times | Calculated preparation time, travel time and total delivery time from order timestamps. |
+| App sessions | Grouped app events into sessions and calculated steps, flags and event counts for the marketing funnel (the steps a user takes towards completing an order). |
+| History | Used Slowly Changing Dimension Type 2 (SCD Type 2) snapshots to keep old and new versions of restaurant and commission records. |
 
-Ingestion adds load timestamps; S3 objects retain source key/last-modified metadata, and Snowflake loading tracks source file, row number, file content key and load timestamp. These fields support auditing and incremental processing.
+The extraction and loading steps also save extra information about each record, including when it was loaded, the original S3 object key and last modified time, the source filename, row number and file content key. This information is called metadata. It helps us trace records and avoid processing the same data unnecessarily.
 
-See the actual [staging models](dbt/cdebite/models/staging/), [intermediate models](dbt/cdebite/models/intermediate/) and [mart models](dbt/cdebite/models/marts/) for exact SQL rules.
+See the [staging models](dbt/cdebite/models/staging/), [intermediate models](dbt/cdebite/models/intermediate/) and [mart models](dbt/cdebite/models/marts/) for the exact SQL.
 
 ## Warehouse and dimensional modeling
 
-Snowflake database: `CDEBITE_DB`. Compute warehouse: `CDEBITE_WH` (X-Small, 60-second auto-suspend configured).
+Snowflake database: `CDEBITE_DB`.
 
-| Schema | Responsibility |
+Compute warehouse: `CDEBITE_WH` (X-Small, automatically pauses after 60 seconds of inactivity to reduce idle compute costs).
+
+A schema is like a folder inside a database. I used different schemas to separate the stages of data preparation.
+
+| Schema | What it contains |
 |---|---|
-| RAW | 12 landed datasets with source metadata |
-| CONTROL | Loading and processing metadata |
-| STAGING | 12 standardization models |
-| INTERMEDIATE | 18 current-record and business-logic models |
-| MARTS | 13 dimensions, facts and reporting models |
-| SNAPSHOTS | 2 SCD Type 2 snapshots |
-| ELEMENTARY | Package-managed data-quality/observability artifacts |
+| RAW | 12 original datasets, with information about their files and loads. |
+| CONTROL | Information used to track loading and processing. |
+| STAGING | 12 models that clean values and make data types consistent. |
+| INTERMEDIATE | 18 models that keep current records, group related rows and apply business rules. |
+| MARTS | 13 models containing facts, dimensions and business reports. |
+| SNAPSHOTS | 2 SCD Type 2 snapshots that keep record history. |
+| ELEMENTARY | Tables managed by Elementary to help track dbt runs and data quality. |
 
-There are 43 project dbt models and 30 Elementary package models (73 discovered in total). Two snapshots, two semantic models and 15 metrics were configured.
+The project has 43 dbt models of its own and 30 models installed by the Elementary package (73 models in total). It also has two snapshots, two semantic models and 15 business metrics.
 
 ### Fact and dimension design
 
-| Fact | Grain | Observed rows |
+A **fact table** records something that happened, such as an order or a GPS ping. A **dimension table** gives more details about the people, places or dates connected to those activities.
+
+The **grain** of a table means what one row represents. For example, one row in `fct_orders` represents one order, even if that order contains five food items.
+
+| Fact | What one row represents | Recorded rows |
 |---|---|---:|
-| fct_orders | One row per order | 15,500 |
-| fct_driver_gps_pings | One row per unique GPS ping | 79,241 |
-| fct_app_sessions | One row per app session | 15,500 |
-| fct_support_tickets | One row per support ticket | 662 |
+| fct_orders | One order | 15,500 |
+| fct_driver_gps_pings | One unique GPS ping | 79,241 |
+| fct_app_sessions | One app session | 15,500 |
+| fct_support_tickets | One support ticket | 662 |
 
-Dimensions: `dim_users`, `dim_restaurants`, `dim_couriers`, `dim_campaigns`, `dim_date`, and `dim_metric_date`.
+The dimensions are `dim_users`, `dim_restaurants`, `dim_couriers`, `dim_campaigns`, `dim_date` and `dim_metric_date`.
 
-Reporting marts: `mart_daily_restaurant_performance`, `mart_marketing_funnel`, and `mart_promo_performance`.
+The reporting tables are `mart_daily_restaurant_performance`, `mart_marketing_funnel` and `mart_promo_performance`.
 
-Snapshots: `restaurant_snapshot` and `restaurant_commission_snapshot`. The semantic time spine is generated independently in `dim_metric_date`.
+`restaurant_snapshot` and `restaurant_commission_snapshot` keep historical versions. `dim_metric_date` is a separate calendar table (time spine) for date-based metric queries.
 
-The physical PostgreSQL relationships and cross-source logical matches are documented separately from dbt dependency lineage. Do not join multiple detail facts directly to the order fact without controlling their grain.
+The source ERDs show how records relate to each other. The dbt lineage diagrams show which models read data from other models. These are not the same thing.
+
+One order can have many GPS pings or support tickets. Summarise those records before combining them with orders when calculating order totals. Otherwise, the same order could be counted several times.
 
 - [Source ERDs](docs/ERD.md)
 - [Dimensional model and reporting marts](docs/DIMENSIONAL_MODEL.md)
@@ -187,23 +209,31 @@ The physical PostgreSQL relationships and cross-source logical matches are docum
 
 ### Data dictionary
 
-The [complete data dictionary](docs/DATA_DICTIONARY.md) covers all **57 business objects and 831 column entries** across RAW, STAGING, INTERMEDIATE, MARTS and SNAPSHOTS. It includes actual Snowflake data types, nullability, table grain, logical keys, column meanings, metadata fields and metric definitions. Internal Elementary and CONTROL tables are outside the business dictionary.
+The [complete data dictionary](docs/DATA_DICTIONARY.md) is a guide to the tables and columns. It covers **57 business objects and 831 column entries** in RAW, STAGING, INTERMEDIATE, MARTS and SNAPSHOTS.
 
-The dictionary distinguishes dbt-tested grain keys from enforced database constraints. Column descriptions are documented from the project design and should be maintained alongside the SQL and YAML as models evolve.
+It explains what columns mean, their Snowflake data types, whether they can contain NULL, what each table row represents, the keys, load information and metric definitions. Internal Elementary and CONTROL tables are not part of this business dictionary.
+
+It also explains the difference between keys checked by dbt tests and keys enforced by a database. The dictionary should be updated whenever the SQL models or YAML definitions change.
 
 ## Incremental ingestion and orchestration
 
-| Source | Incremental mechanism |
+**Incremental ingestion** means collecting only new or changed data instead of collecting everything again on every run.
+
+**Idempotency** means running the same pipeline again with unchanged inputs should not create unwanted duplicate data or change the final counts.
+
+| Where data comes from or goes | How the pipeline handles repeat runs |
 |---|---|
-| PostgreSQL | Persistent watermark (bookmark) for new/updated records using the configured source timestamp fields. |
-| Upstream S3 | Discover and extract new objects and preserve source metadata. |
-| Google Sheets | Read sheet content, calculate a content hash and skip uploading an unchanged sheet. |
-| Snowflake RAW | File-aware `COPY INTO` loading and metadata support avoidance of repeated loading. |
-| dbt marts | Incremental GPS and app-session facts merge using their unique identifiers. |
+| PostgreSQL | Saves a watermark (a bookmark of the last processed timestamp) and uses it to collect new or updated records. |
+| Source S3 | Looks for new files and keeps information about the original objects. |
+| Google Sheets | Calculates a content hash (a digital fingerprint of the sheet). If the fingerprint is unchanged, the sheet is not uploaded again. |
+| Snowflake RAW | Uses file-aware `COPY INTO` loading and load information to help avoid loading the same files again. |
+| dbt marts | Updates or adds GPS and app-session facts using their unique IDs. |
 
-Incremental extraction is polling-based, not log-based CDC. Source deletes and all late-arrival scenarios have not been exercised.
+The extractor checks for changes by reading the source at intervals (polling). It does not read PostgreSQL's database change logs. Deletions and every possible case of late-arriving data have not been tested.
 
-Airflow DAG: `cdebite_data_pipeline`. Schedule: daily at **06:00 WAT**. CeleryExecutor coordinates the worker, with three extraction tasks eligible to run in parallel.
+### How Airflow runs the pipeline
+
+The Airflow DAG (task workflow) is called `cdebite_data_pipeline`. It runs daily at **06:00 WAT**. CeleryExecutor helps send tasks to workers so the three extraction tasks can run at the same time.
 
 ```mermaid
 flowchart LR
@@ -217,33 +247,76 @@ flowchart LR
     F --> G[pipeline_completed]
 ```
 
-Loading waits for all extractions to succeed, dbt runs after loading, and the completion task waits for dbt. Retries, retry delay, task timeout, single active DAG run and task logging are configured. Failure callback logging is configured; delivery of an external alert and simulated failure recovery have not been independently demonstrated.
+The Snowflake load waits until all three extraction tasks succeed. dbt starts only after loading finishes. The pipeline is marked complete when dbt succeeds.
 
-Local Airflow must remain running for the schedule to execute.
+I configured Airflow to retry failed tasks twice, wait three minutes between retries and allow only one pipeline run at a time.
+
+If a task still fails after all its retries, Airflow records the failure in its logs and sends an email through Gmail SMTP. The email includes the pipeline name, failed task name, run ID and failure status.
+
+### Failure Notifications
+
+I used Airflow's SMTP notifier to send automatic email alerts when a task fails.
+
+To enable email notifications:
+
+1. Enable two-step verification on your Gmail account.
+2. Generate a Google app password.
+3. Open Airflow and go to Admin > Connections.
+4. Create an SMTP connection named `cdebite_smtp`.
+5. Use `smtp.gmail.com` as the host and `587` as the port.
+6. Enter your Gmail address and generated app password.
+7. Enable STARTTLS by turning Disable SSL on and leaving Disable TLS off.
+8. Set the From email to your sending Gmail address.
+9. Create an Airflow variable named `cdebite_alert_email` containing the email address that should receive failure notifications.
+
+Make sure Airflow's Fernet encryption is configured before storing credentials. Never commit app passwords or other credentials to GitHub.
+
+#### Testing Results
+
+On 25 December 2026, I tested the notification system using a separate temporary DAG.
+
+| Test | Result |
+|---|---|
+| Send a normal test email | Passed |
+| Deliberately fail a safe test task | Passed |
+| Retry the failed task twice | Passed |
+| Receive an automatic failure email | Passed |
+| Run the updated production pipeline | All 7 tasks passed in 64 seconds |
+| Verify the updated Docker image in GHCR | Passed |
+
+The temporary failure test used a 15-second retry delay to make testing faster. The production pipeline retains its original three-minute retry delay.
+
+The notification system works while Airflow is running. If Airflow itself stops working or my laptop is switched off, a separate external monitoring system is needed to detect that problem.
+
+Airflow must stay running on the laptop for the daily schedule to work.
 
 ## Data quality and validation
 
-| Check | Recorded evidence |
+I ran checks to make sure the Python code, cloud configuration, data pipeline and final tables worked as expected.
+
+| Check | Recorded result |
 |---|---|
-| Python lint | Ruff passed |
-| Python automated tests | 14 passed, 1 intentionally skipped live AWS test |
-| Terraform | Formatting and validation passed in CI for all four directories |
-| dbt parsing | Successful in CI; live warehouse credentials not used for CI parsing |
-| dbt build | 165 discovered data tests; 2 known warning-level exceptions, no errors |
-| dbt build summary (project selection) | PASS=210, WARN=2, ERROR=0, SKIP=0, TOTAL=212 (includes models, snapshots and other build resources, not just tests) |
-| Row reconciliation | 12 RAW tables, 235,793 rows, 77 Parquet files |
-| Fact grain | Orders 15,500/15,500 unique; GPS 79,241/79,241; sessions 15,500/15,500 |
-| Repeated runs | Unchanged raw counts and unique fact counts confirmed |
-| Scheduled execution | Successful run completed in 1 minute 7 seconds |
-| Published GHCR image | All seven DAG tasks passed in 1 minute 35 seconds |
+| Python code checks | Ruff passed. |
+| Python tests | 14 passed; one test that needs live AWS access was intentionally skipped. |
+| Terraform | Formatting and validation passed in GitHub Actions for all four Terraform folders. |
+| dbt parse | Passed in GitHub Actions without using live warehouse credentials. It checks whether dbt can read and understand the project. |
+| dbt build | 165 data tests were found; there were two known warnings and no errors. |
+| dbt build summary (project selection) | 210 passed, 2 warnings, 0 errors, 0 skipped, 212 total results (includes models, snapshots and other build resources, not only tests). |
+| Source and warehouse counts | 12 RAW tables, 235,793 rows and 77 Parquet files. |
+| Unique fact IDs | Orders: 15,500 out of 15,500; GPS pings: 79,241 out of 79,241; sessions: 15,500 out of 15,500. |
+| Repeated pipeline runs | RAW row counts and unique fact counts stayed the same when source data did not change. |
+| Scheduled Airflow run | Finished successfully in 1 minute 7 seconds. |
+| Published GHCR image | All seven DAG tasks passed in 1 minute 35 seconds. |
 
-The two dbt warnings are intentionally visible in staging: repeated GPS ping identifiers (832 additional versions) and unmatched support order IDs (220). They are handled downstream without discarding RAW evidence. A passing build with warnings is not a claim that all source data is flawless.
+Two warnings were kept visible because they describe real data problems: 832 extra GPS versions and 220 support tickets with unmatched order IDs. I handled them in the later dbt models while keeping the original RAW rows.
 
-Generic tests check uniqueness, non-null values, relationships and accepted categories. Custom tests check staging row count preservation and Google Sheets conversions. Elementary provides additional observability artifacts.
+A warning does not stop this build, but it tells us something needs attention. A successful build does not mean every source value is correct.
+
+I used dbt tests to check for duplicate IDs, required values, links between tables and allowed values (such as order statuses). I also wrote custom tests to check that staging keeps the expected rows and that spreadsheet values can be converted to the right data types. Elementary helps keep records of tests and runs.
 
 ## Business insights
 
-Results recorded on 23 December 2026:
+These results were recorded on 23 December 2026. They describe the data used in the warehouse validation; they are not confirmed to be October-only results.
 
 | Metric | Observed value |
 |---|---:|
@@ -263,24 +336,26 @@ Results recorded on 23 December 2026:
 | Converted sessions | 15,495 |
 | Modeled conversion rate | 100% |
 
-**Recommendations:**
+### What the results mean and what management should do
 
-- Investigate courier shift coverage and actual cost allocation: the negative contribution estimate is only for 2,261 delivered orders, not a company-wide profit result. Peak bonuses are excluded.
-- Investigate delivery delays by comparing preparation and transit durations by restaurant, city and time. No service-level target was given, so an average duration alone does not prove delays.
-- Validate event collection and abandoned sessions before accepting the unusually high 100% app conversion rate.
-- Resolve unmatched support order IDs and use matched refunds for order-level reporting. Failed payment attempts are not collected funds.
+- **Finance:** The estimated contribution is negative, but costs could only be estimated for 2,261 delivered orders (18.23%). This is not the profit or loss for the whole company, and peak bonuses are not included. Check missing courier shifts and commission contracts, and compare estimated costs with actual costs.
+- **Operations:** Average delivery duration was 47.86 minutes. Compare food preparation time and travel time by restaurant, city and time of day to find where delays occur. There was no stated delivery-time target, so the average alone does not prove that deliveries were late.
+- **Marketing:** The calculated conversion rate was 100%. Check that app events are being collected correctly and that visits where users leave without completing an order are included. Also check promotion dates and rules before judging campaign success.
+- **Support and payments:** Correct the 220 unmatched order IDs. Only link refunds to orders when the match is valid. Failed payment attempts are not money received.
 
-All 15 metrics returned SQL results. Twelve matched the previously recorded benchmarks available for comparison; three still require exact earlier MetricFlow outputs for full cross-engine reconciliation. See [KPI validation, SQL and recommendations](docs/KPI_VALIDATION.md).
+I obtained SQL results for all 15 metrics. Twelve matched the earlier results available for comparison. I still need the exact earlier MetricFlow results for the other three to check both methods fully.
+
+See [KPI validation, SQL and recommendations](docs/KPI_VALIDATION.md) for the calculation rules, test results and limitations.
 
 ## Repository structure
 
-Main tracked components (abridged; generated files and private credentials omitted):
+These are the main folders and files in the repository. Generated files and private credentials are not shown.
 
 ```text
 .
-├── .github/workflows/           # Automated CI and delivery workflow
+├── .github/workflows/           # Automated checks and Docker image publishing
 ├── airflow/
-│   └── dags/cdebite_pipeline.py # Orchestration
+│   └── dags/cdebite_pipeline.py # Airflow task workflow
 ├── dbt/cdebite/
 │   ├── models/
 │   │   ├── staging/
@@ -298,8 +373,8 @@ Main tracked components (abridged; generated files and private credentials omitt
 │   ├── config/                  # Settings and dataset registry
 │   ├── extractors/              # PostgreSQL, S3, Google Sheets
 │   ├── loaders/                 # S3 and Snowflake loading
-│   ├── profiling/               # Source and Parquet inspection
-│   └── utils/                   # Connections and watermark
+│   ├── profiling/               # Checking the source data and files
+│   └── utils/                   # Connections and data bookmarks
 ├── terraform/
 │   ├── state_bucket/
 │   ├── aws/
@@ -318,11 +393,11 @@ Main tracked components (abridged; generated files and private credentials omitt
 
 ## Setup and reproduction
 
-This section describes the configured Linux environment and how to reproduce the pipeline. A fresh deployment needs its own authorized cloud accounts, source permissions, IAM trust configuration, backend settings, credentials and local mount paths. It is not a one-command public demo with embedded credentials.
+This section explains how to set up and run the project on Linux. To run it on a new computer or cloud account, you need your own approved access to the source data, AWS, Google and Snowflake. You must also set up permissions, Terraform storage settings, credentials and local file paths. Cloning the repository alone is not enough to run the project.
 
 ### 1. Prerequisites and clone
 
-Install Git, uv (Python 3.13), Terraform, AWS CLI, Docker Engine and Docker Compose. Access to the original capstone sources must be authorized; cloning the repository does not grant access.
+Install Git, uv (Python 3.13), Terraform, AWS CLI, Docker Engine and Docker Compose. You need permission to read the original capstone data; cloning this repository does not give you that permission.
 
 ```bash
 git clone https://github.com/Sallie25/CDEbite-food-delivery-unified-data-platform.git
@@ -331,28 +406,28 @@ cd CDEbite-food-delivery-unified-data-platform
 uv sync --locked
 ```
 
-Prepare the local configuration without overwriting an existing working file:
+Create the local settings file if it does not exist. The second command allows only your user account to read or write it:
 
 ```bash
 test -e .env || cp .env.example .env
 chmod 600 .env
 ```
 
-Use [the environment template](.env.example), [settings](src/cdebite/config/settings.py) and Compose configuration to provide the required variables and file paths. Values must belong to your own authorized environment.
+Use [the environment template](.env.example), [settings](src/cdebite/config/settings.py) and the Docker Compose configuration to see which settings and file paths you need. Fill them in with values from your own approved environment.
 
 | Configuration | Requirement |
 |---|---|
-| Source AWS profile | Read access to the original S3 objects and SSM parameter; implemented name `cde-source` |
-| Target AWS profile | Access to the destination S3 data lake, Terraform state and related resources; implemented name `personal-target` |
-| Supabase | SSM credentials retrieved with decryption; official TLS CA certificate |
-| Google | Four sheets copied to a private Google account; authorize the service account on them and supply its credential file |
-| Snowflake loader | Account, warehouse, database, RAW schema, pipeline user/role, encrypted private key and passphrase |
-| dbt | Separate dbt identity, role, key/passphrase and local `dbt/cdebite/profiles.yml` |
-| Airflow | Private `airflow/.env` with deployment settings, host UID, project directory and Fernet key |
+| Source AWS profile | Permission to read the source S3 files and the SSM parameter; the profile I used was `cde-source` |
+| Target AWS profile | Permission to access the destination S3 bucket, Terraform state and related resources; the profile I used was `personal-target` |
+| Supabase | Get the source database login details securely from AWS SSM Parameter Store; use the official TLS certificate to verify the database. |
+| Google | Copy the four sheets into a private Google account, share them with the service account and supply its credentials file. |
+| Snowflake loader | Set the Snowflake account, warehouse, database, RAW schema, loader user and role, encrypted private key and passphrase. |
+| dbt | Use a separate Snowflake user and role for dbt, with a private key, passphrase and local `dbt/cdebite/profiles.yml` |
+| Airflow | Create a private `airflow/.env` containing settings, your Linux user ID (UID), project folder and Fernet key (used to protect sensitive Airflow values). |
 
-Do not store actual credentials, private keys, passphrases or state files in Git. Update all host bind-mount paths to match the new machine. Do not print the rendered Compose configuration or environment when it includes secrets.
+Never commit login details, private keys, passphrases or Terraform state files to Git. Update Docker's mounted folder and file paths to match the new computer. Do not display the full Docker Compose settings or environment if they contain secrets.
 
-Inspect source access privately before writing any data:
+First, check that you can read the original data sources. These commands inspect the source data:
 
 ```bash
 aws configure list-profiles
@@ -365,18 +440,20 @@ uv run python -m cdebite.profiling.s3_profiler
 
 ### 2. Provision the cloud infrastructure (new authorized deployment only)
 
-The existing deployed environment does not require reapplying Terraform merely to run the pipeline.
+If your cloud resources already exist and have the correct settings, you do not need to run Terraform again just to run the data pipeline.
 
-Terraform directories serve distinct purposes:
+Each Terraform folder has a different job:
 
-1. `terraform/state_bucket/` — bootstrap the secure S3 state bucket, then migrate the state to the configured backend as appropriate.
-2. `terraform/aws/` — create destination S3 and Snowflake read-access IAM resources.
-3. `terraform/google/` — provision Google service account infrastructure; share the private sheets with that account.
-4. `terraform/snowflake/` — create the storage integration, database, schemas, warehouse, service identities, roles, stages and permissions.
+1. `terraform/state_bucket/` — create the secure S3 bucket that keeps Terraform's record of resources, and move the state to that bucket when needed.
+2. `terraform/aws/` — create the destination S3 bucket and AWS IAM permissions that allow Snowflake to read it.
+3. `terraform/google/` — create the Google service account and share the private sheets with it.
+4. `terraform/snowflake/` — create the Snowflake storage integration, database, schemas, compute warehouse, service users, roles, stages and permissions.
 
-For a new environment, configure the bucket names, backend, region, project inputs and credentials in each directory. The AWS/Snowflake integration requires a staged trust setup: provision the required IAM role/integration, obtain Snowflake's storage AWS identity and external ID, update authorized AWS trust, and verify stage access before loading. The original environment also required an AWS organization policy exception for the specific Snowflake read role. Do not broaden permissions to bypass access policies.
+For a new setup, fill in the bucket names, Terraform state storage settings, cloud region, project variables and credentials for each folder. AWS needs to trust the correct Snowflake identity before Snowflake can read the files. First create the required IAM role and storage integration, get the AWS identity and external ID provided by Snowflake, update the approved AWS trust settings, and check that Snowflake can read its external stage.
 
-A review cycle in each directory, after its prerequisites and backend exist, is:
+In my setup, an AWS organisation policy also needed an approved exception for the specific Snowflake read role. Do not give wider permissions just to get around a policy.
+
+After creating the required resources and state storage for a folder, run these commands to prepare and check the Terraform code and view its proposed changes:
 
 ```bash
 # Example from the repository root; repeat in the relevant directory.
@@ -388,13 +465,13 @@ terraform validate
 terraform plan
 ```
 
-Review the plan and cost implications before running `terraform apply` in that directory. Follow the dependency order above, adapting the bootstrap and trust steps to the environment. Never apply against another person's existing infrastructure or copy production state to a new account.
+Read the plan and check what the changes may cost before running `terraform apply`. Follow the order above and adjust the setup and trust settings to your own accounts. Never apply changes to someone else's resources or copy a live Terraform state file into a new account.
 
 Return to the project root before application commands.
 
 ### 3. Run the pipeline components manually (optional)
 
-These commands assume the configured local credentials can access the provisioned services. They perform actual data reads/writes. Do not run alongside an active Airflow pipeline.
+These commands need working access to the cloud services and source data. They actually read and load data, so do not run them while Airflow is already running this pipeline.
 
 ```bash
 uv run python -m cdebite.extractors.postgres_extractor
@@ -404,7 +481,7 @@ uv run python -m cdebite.extractors.google_sheets_extractor
 uv run python scripts/load_snowflake.py
 ```
 
-Configure the local dbt profile and secure authentication using the project's `scripts/dbt_auth.sh` helper (review it before sourcing it). In the dbt directory:
+Set up the dbt connection profile and login details using the project's `scripts/dbt_auth.sh` helper. Read the script before using it. Then run these commands in the dbt folder to install packages, test the connection, check the project and build the models:
 
 ```bash
 cd dbt/cdebite
@@ -415,18 +492,18 @@ uv run dbt parse --profiles-dir .
 uv run dbt build --select package:cdebite --profiles-dir .
 ```
 
-For local exploration of the transformations and dependency graph:
+To open dbt's documentation and see which models depend on each other:
 
 ```bash
 uv run dbt docs generate --profiles-dir .
 uv run dbt docs serve --profiles-dir .
 ```
 
-The standalone MetricFlow environment is separate from the Python 3.13 application runtime (Python 3.12 was used in the verified semantic-layer setup). The SQL reproduction queries are available in [KPI validation](docs/KPI_VALIDATION.md).
+MetricFlow runs in a separate Python environment from the main Python 3.13 application. I used Python 3.12 when testing MetricFlow. The SQL queries for checking the metrics are in [KPI validation](docs/KPI_VALIDATION.md).
 
 ### 4. Run through Airflow and Docker
 
-From the repository root, prepare the private Airflow environment file and local folders. On a new setup, configure the host UID, project directory and a unique Fernet key; on an existing setup, preserve the original Fernet key and metadata database. Make sure mounts point to the required configuration and secrets described above.
+From the main project folder, prepare Airflow's private settings file and folders. For a new setup, enter your Linux user ID, project folder and a new Fernet key. For an existing setup, keep the original Fernet key and Airflow database. Make sure Docker uses the correct local files for settings and secrets.
 
 ```bash
 mkdir -p airflow/dags airflow/config airflow/logs airflow/plugins
@@ -441,9 +518,9 @@ docker compose --env-file airflow/.env up -d
 docker compose --env-file airflow/.env ps
 ```
 
-Open [Airflow](http://localhost:8082), sign in using the configured private Airflow credentials, find `cdebite_data_pipeline`, and trigger a run. Confirm that all seven tasks succeed. Enable the schedule only when the environment is ready.
+Open [Airflow](http://localhost:8082), sign in with your private Airflow login, find `cdebite_data_pipeline` and start a run. Confirm that all seven tasks succeed. Turn on the daily schedule only when everything is ready.
 
-Use the validation SQL in the [GHCR runbook](docs/GHCR_IMAGE_DEMO_RUNBOOK.md) and [KPI report](docs/KPI_VALIDATION.md) to verify warehouse results. Pause the DAG when it should not schedule new runs.
+Use the SQL checks in the [GHCR runbook](docs/GHCR_IMAGE_DEMO_RUNBOOK.md) and [KPI report](docs/KPI_VALIDATION.md) to confirm the Snowflake results. Pause the DAG when you do not want it to start new scheduled runs.
 
 ### 5. Development checks
 
@@ -455,69 +532,73 @@ uv run pytest -q -rs tests/
 terraform fmt -check -recursive terraform/
 ```
 
-The intentionally opt-in live AWS test is skipped by default. Use an authorized isolated test environment if enabling it.
+The live AWS test is skipped unless you specifically turn it on. If you enable it, use a separate test environment where you have permission.
 
 ## CI/CD and published image
 
-GitHub Actions automates Ruff, pytest, dbt parse, Terraform formatting/validation in four directories, and secret detection. After successful checks, it builds the Airflow image and runs smoke tests. Publishing is performed for the main branch using GitHub Container Registry.
+CI/CD stands for Continuous Integration and Continuous Delivery. CI means automatically checking the project when code changes. CD means building and making the checked application image available for use.
 
-The Docker image packages the Python code, loader, dbt project and Airflow DAG. The app dependencies are installed in an isolated uv environment; Airflow continues using its own runtime. Secrets are injected or mounted at runtime, not baked into the image.
+GitHub Actions automatically runs Ruff, pytest, dbt parse, Terraform formatting and validation in four folders, and checks for accidentally committed secrets. When the checks pass, it builds the Airflow Docker image and runs smoke tests (quick checks to see whether the packaged application works). The image is published from the main branch to GitHub Container Registry (GHCR).
+
+The Docker image contains the Python code, loader, dbt project and Airflow DAG. The application uses its own uv Python environment, separate from Airflow's Python environment. Login details and keys are supplied only when the containers run; they are not saved inside the image.
 
 | Artifact | Value |
 |---|---|
 | Registry image | `ghcr.io/sallie25/cdebite-airflow` |
-| Historical successfully tested tag | `8b88310266c968cd5050b70f7052c7370e02279d` |
-| Historical manifest digest | `sha256:31928d49f7a149430e88669f94f6373a8ee68d424d4b001ec1bfb22e48ab688d` |
+| Tag of the image I tested successfully | `8b88310266c968cd5050b70f7052c7370e02279d` |
+| Digest (unique checksum) of the tested image | `sha256:31928d49f7a149430e88669f94f6373a8ee68d424d4b001ec1bfb22e48ab688d` |
 
 [View GitHub Actions](https://github.com/Sallie25/CDEbite-food-delivery-unified-data-platform/actions)
 
-To pull the exact historically tested image:
+To download the exact version of the image that I tested:
 
 ```bash
 docker pull ghcr.io/sallie25/cdebite-airflow:8b88310266c968cd5050b70f7052c7370e02279d
 ```
 
-The [published image deployment and validation runbook](docs/GHCR_IMAGE_DEMO_RUNBOOK.md) explains how to smoke-test the image, use a temporary Compose configuration to run its packaged DAG and loader, preserve the existing metadata volume, validate Snowflake results, and restore the original environment.
+The [published image deployment and validation runbook](docs/GHCR_IMAGE_DEMO_RUNBOOK.md) is a step-by-step guide. It shows how to check the downloaded image, use a temporary Docker Compose configuration to run the DAG and loader from the image, keep the existing Airflow database safe, check the Snowflake results and return to the original setup.
 
-This test was successful on the previously configured environment, not an independent fresh-machine installation.
+This test passed in the environment I had already set up. I have not yet tested the image on a completely new computer.
 
 ## Security and limitations
 
-**Implemented practices**
+**How I protected the system and data**
 
-- AWS source and target access are separated; the source PostgreSQL connection retrieves credentials from SSM and uses TLS certificate verification with read-only transactions.
-- Terraform manages cloud infrastructure and remote state in S3. Snowflake stage access uses a storage integration rather than embedding AWS keys in SQL.
-- Separate Snowflake service identities and roles support loading and transformation using encrypted RSA keys.
-- Runtime credentials remain outside the image and repository. Git secret detection passed in CI; this is not proof of zero secrets or vulnerabilities.
-- Restrict access to personal identifiers, contact details, geographical coordinates and transaction references; customer personal contact data is not included in the user dimension.
-- The Snowflake virtual warehouse is configured to auto-suspend to limit idle compute.
+- I used separate AWS profiles for the source and destination. The PostgreSQL connection gets its login details from AWS SSM Parameter Store, checks the server's TLS certificate and performs read-only transactions.
+- Terraform manages the cloud resources and saves its state in S3. Snowflake uses a storage integration to access staged files instead of putting AWS keys inside SQL statements.
+- I used separate Snowflake service users and roles for loading and transforming data. They authenticate using encrypted RSA private keys.
+- I kept private login details out of the Docker image and Git repository. The automated secret check passed, but that does not prove the project has no exposed secrets or security weaknesses.
+- Access to personal IDs, contact details, locations and payment references should be limited to people who need them. I left customer contact details out of the user dimension.
+- I configured Snowflake's compute warehouse to pause automatically when it is not being used, to reduce idle compute costs.
 
-**Scope and next improvements**
+**What I would improve next**
 
-- Airflow orchestration is local. A deployed cloud scheduler with durable infrastructure, backups, monitoring and external alert delivery would improve production availability.
-- External failure notification and simulated retry/recovery scenarios need further testing.
-- Repeated unchanged-data execution was validated; changed and late-arriving records, deletes and snapshot changes require additional controlled test scenarios.
-- Full image vulnerability scanning is not claimed. The image build, dependency checks and smoke tests passed, and a system package was patched; a comprehensive scan was not completed successfully.
-- Terraform bootstrap used privileged administration where necessary; further reduce privileges and move runtime passphrase handling to a managed secret store for a production deployment.
-- Correct missing cost mappings and unmatched support IDs before using incomplete estimates as company-wide profitability figures. Further validate the unusually high app conversion rate.
-- Business outputs are BI-ready, but an interactive dashboard is not required by the original brief and is outside the demonstrated implementation.
+- Move Airflow from my laptop to an always-on cloud server so the pipeline can run even when my laptop is switched off.
+- Add an independent monitoring system that sends alerts when Airflow itself becomes unavailable.
+- Test how the production pipeline recovers from unexpected service outages and interrupted data loads.
+- I tested repeat runs with unchanged data. I still need to test new and updated records, records that arrive late, deleted records and historical snapshot changes under controlled conditions.
+- The Docker image built successfully, package checks and smoke tests passed, and I fixed a system package issue. A complete security scan of the image did not finish successfully, so I cannot claim that all image vulnerabilities have been checked.
+- Some initial Terraform setup steps needed administrator access. For a live business deployment, reduce permissions further and keep runtime passphrases in a managed secret store.
+- Fix missing cost matches and unmatched support order IDs before using the estimates to judge the whole company's profit. Check whether the unusually high app conversion rate is accurate.
+- The prepared tables can be used by Business Intelligence (BI) tools to build reports and dashboards. I did not build an interactive dashboard because it was not required by the original project brief.
 
 ## Supporting documentation
 
 | Document | Contents |
 |---|---|
 | [Project brief](docs/project_description.md) | Original business scenario and deliverables |
-| [Architecture](docs/ARCHITECTURE.md) | Data flow, deployment boundaries and technology decisions |
-| [Source ERDs](docs/ERD.md) | PostgreSQL constraints and unified cross-source relationships |
-| [Dimensional model](docs/DIMENSIONAL_MODEL.md) | Fact grain, dimensions, reports and semantic model |
-| [dbt lineage](docs/DBT_LINEAGE.md) | Actual source-to-model dependencies |
-| [Data dictionary](docs/DATA_DICTIONARY.md) | All 831 column entries, types, meanings and keys |
-| [KPI validation](docs/KPI_VALIDATION.md) | Metric SQL, results, limitations and recommendations |
-| [GHCR deployment runbook](docs/GHCR_IMAGE_DEMO_RUNBOOK.md) | Published image pull, checks, execution and environment restoration |
-| [Project tracker](docs/PROJECT_TRACKER.md) | Original planning and milestone history |
-| [Capstone Project Presentation](docs/CDEBITE_CAPSTONE_PRESENTATION.pptx) | Presentation Slides - pptx version |
-| [Capstone Project Presentation](docs/CDEBITE_CAPSTONE_PRESENTATION.pdf) | Presentation Slides - pdf version |
+| [Simplified project brief](docs/SIMPLIFIED_PROJECT_BRIEF.md) | Project requirements explained in simple English |
+| [Architecture](docs/ARCHITECTURE.md) | How data moves, where tools run and why I chose them |
+| [Source ERDs](docs/ERD.md) | PostgreSQL table rules and how data from different sources connects |
+| [Dimensional model](docs/DIMENSIONAL_MODEL.md) | What one row means in each fact, dimensions, reports and metric definitions |
+| [dbt lineage](docs/DBT_LINEAGE.md) | Which sources and models each dbt model reads |
+| [Data dictionary](docs/DATA_DICTIONARY.md) | 831 column entries, data types, meanings and keys |
+| [KPI validation](docs/KPI_VALIDATION.md) | Metric calculations, results, limitations and recommendations |
+| [GHCR deployment runbook](docs/GHCR_IMAGE_DEMO_RUNBOOK.md) | How to download and run the published image, check results and restore the original setup |
+| [Project tracker](docs/PROJECT_TRACKER.md) | Original project plan and progress |
+| [Capstone Project Presentation](docs/CDEBITE_CAPSTONE_PRESENTATION.pptx) | Editable PowerPoint slides |
+| [Capstone Project Presentation](docs/CDEBITE_CAPSTONE_PRESENTATION.pdf) | PDF version for reading |
 
 ---
 
-Built as a solo data engineering capstone implementation by Salome Gabriel.
+Built by Salome Gabriel as a data engineering capstone project.

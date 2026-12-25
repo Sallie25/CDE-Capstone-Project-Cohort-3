@@ -1,18 +1,40 @@
 # CDEBite — Business KPI Validation
 
-**Validation date:** 23 December 2026
+- **Validation date:** 23 December 2026
+- **Warehouse:** CDEBITE_DB, Snowflake
 
-**Warehouse:** CDEBITE_DB, Snowflake
+## What is KPI validation?
 
-## Purpose and method
+A **Key Performance Indicator (KPI)** is a number that helps a business measure how well it is doing. For example, the cancellation rate tells CDEBite what percentage of orders were cancelled.
 
-CDEBite defines 15 metrics across the order and app-session semantic models. To independently check these calculations, the same business definitions were expressed in SQL and executed against the warehouse facts, without relying on the semantic layer to generate the queries.
+**Validation** means checking that the numbers are calculated correctly.
 
-This checks calculations on the modeled facts, not the correctness of every upstream source record. The results below are from the supplied Snowflake output, and the available previously recorded benchmark values are shown separately. Twelve metrics agree with those benchmarks at the displayed precision. Three metrics returned successfully in SQL but their earlier MetricFlow numeric outputs were not supplied for direct comparison in this validation record.
+Our dbt semantic layer defines 15 business metrics from two fact tables: FCT_ORDERS and FCT_APP_SESSIONS. The semantic layer is where we define how important business numbers should be calculated so that different reports can use the same rules.
+
+To check these metrics, we:
+
+1. Took the business rules used to define the 15 metrics.
+2. Wrote separate SQL queries using those same rules.
+3. Ran the queries directly in Snowflake.
+4. Compared the results with the previously recorded metric results (benchmarks), where available.
+
+MetricFlow is the tool that uses our semantic metric definitions to generate queries. The separate SQL queries did not rely on MetricFlow to generate them.
+
+### What the validation proved
+
+- All 15 metrics returned results in Snowflake.
+- 12 metrics matched their previously recorded results at the same number of decimal places.
+- The other 3 metrics returned SQL results, but their earlier MetricFlow results were not supplied, so we cannot confirm a match yet.
+
+This checks the calculations using the final fact tables. It does not prove that every source record is correct or that every source dataset is complete.
+
+The queries below have no date filter. They use all rows available in the two fact tables at the time of validation, rather than selecting October 2026 specifically.
 
 ## 1. Order metrics
 
-| Metric | Snowflake SQL result | Previously recorded benchmark | Reconciliation |
+These metrics help us understand orders, payments, delivery times and estimated contribution.
+
+| Metric | Snowflake SQL result | Previously recorded benchmark | Comparison |
 |---|---:|---:|---|
 | total_orders | 15,500 | 15,500 | Match |
 | delivered_orders | 12,402 | 12,402 | Match |
@@ -26,56 +48,102 @@ This checks calculations on the modeled facts, not the correctness of every upst
 | delivery_completion_rate | 80.01% | 80.01% | Match |
 | contribution_coverage | 18.23% | 18.23% | Match |
 
-The order amounts are interpreted in the EUR business context of the supplied dataset. Only the successful-payments metric explicitly applies a single-currency EUR filter. Ratios are displayed as percentages, rather than decimal fractions.
+The dataset is interpreted in the business context of euros (EUR). However, only successful_payments_eur explicitly checks that EUR is the only payment currency for the order. Do not assume that every other monetary metric was filtered to EUR. Rates are shown as percentages (for example, 7.08%) instead of decimals (0.0708).
 
 ## 2. App funnel metrics
 
-| Metric | Snowflake SQL result | Previously recorded benchmark | Reconciliation |
+An app funnel shows the stages a customer goes through, from opening the app to completing the modeled steps towards an order.
+
+| Metric | Snowflake SQL result | Previously recorded benchmark | Comparison |
 |---|---:|---:|---|
 | total_app_sessions | 15,500 | 15,500 | Match |
 | app_open_sessions | 15,495 | 15,495 | Match |
 | converted_sessions | 15,495 | 15,495 | Match |
 | app_conversion_rate | 100.00% | 100.00% | Match |
 
-## 3. Business interpretation and recommendations
+## 3. What the numbers mean for the business
 
 ### Order completion and delivery
 
-- 12,402 of 15,500 orders are delivered (80.01%).
-- 1,098 orders are cancelled (7.08%). The remaining 2,000 orders are in other statuses (12.90%, rounded).
-- The average modeled delivered order value is 76.38 and the average delivery duration is 47.86 minutes.
+**What we found**
 
-Recommendation: Analyze preparation and transit durations separately by restaurant, city, and time of day using the order and restaurant performance marts. Investigate cancellation reasons where reliable supporting data is available. No delivery-time SLA was supplied; the average alone does not establish whether deliveries are late.
+- 12,402 out of 15,500 orders were delivered (80.01%).
+- 1,098 orders were cancelled (7.08%).
+- The remaining 2,000 orders (12.90%, rounded) were in other statuses.
+- The average value of a delivered order was 76.38.
+- The average time to deliver an order was 47.86 minutes, based on the model's calculation.
+
+**What CDEBite should do**
+
+- Check how long restaurants take to prepare food and how long couriers take to deliver it.
+- Compare the two times across restaurants, cities and times of day using the order and restaurant performance models.
+- Investigate cancellation reasons where there is reliable information to explain them.
+
+**Important:** We were not given a delivery time target (sometimes called a Service Level Agreement or SLA). We cannot say that 47.86 minutes is too slow just by looking at the average.
 
 ### Payments and order contribution
 
-- Successful payments total EUR 1,104,276.18. Successful payments are not the same as company revenue or profit.
-- Estimated contribution before peak bonuses totals -103,387.31, across 2,261 orders with usable estimates.
-- Average estimated contribution among these orders is approximately -45.73 per order.
-- Contribution coverage is 18.23% of delivered orders. The other 10,141 delivered orders (81.77%) do not have an estimate under the current metric.
-- The negative result is a signal to investigate, not proof that the whole business operates at a loss. The estimate excludes potential peak bonuses and does not establish actual net profit.
+**What we found**
 
-Recommendation: Improve courier shift and order matching coverage and confirm cost allocation assumptions. Compare the estimates with actual payroll, commissions and refunds before making profitability decisions. Report coverage alongside the contribution metric.
+- Successful payments totaled EUR 1,104,276.18. This is money recorded as successfully paid, not necessarily the money CDEBite earned as revenue or profit.
+- The total estimated contribution before possible peak-hour courier bonuses was -103,387.31 for 2,261 orders that had usable estimates.
+- The average estimated contribution for those orders was about -45.73 per order.
+- The contribution metric covers 18.23% of delivered orders (2,261 out of 12,402). The remaining 10,141 delivered orders (81.77%) have no estimate under the current metric.
 
-### Marketing and funnel
+**What is estimated contribution?**
 
-- 15,495 of 15,500 sessions are flagged as having opened the app.
-- The modeled funnel has 15,495 converted sessions, producing a reported 100% conversion rate using app-open sessions as the denominator.
-- Five sessions are not flagged as opened.
-- The unusually high conversion rate warrants investigation. It may reflect dataset coverage, event collection or the modeled funnel rules; the cause is not established.
+It is an estimate of the money left from an order after accounting for the income and costs included in our model. It is not actual net profit. Our estimate does not include possible extra courier bonuses during busy periods.
 
-Recommendation: Inspect missing app-open events, session-level funnel ordering, and whether abandoned sessions are represented. Validate promo effectiveness by comparing first and repeat order usage; the current results alone do not establish a causal marketing impact.
+**What CDEBite should do**
+
+- Investigate why so many delivered orders do not have a contribution estimate.
+- Improve the matching of courier shifts to orders and check how courier costs are shared between orders.
+- Compare the estimated amounts with actual courier pay, restaurant commissions and refunds.
+- Always show contribution coverage alongside the estimated contribution, so management knows how much of the business the estimate covers.
+
+**Important:** A negative estimated contribution is a reason to investigate. It does not prove that the whole business is losing money.
+
+### Marketing and the app funnel
+
+**What we found**
+
+- 15,495 out of 15,500 app sessions were marked as having opened the app.
+- 15,495 sessions were marked as having completed the funnel according to the model's rules.
+- The conversion rate is 100.00% because the number of converted sessions is divided by the number of sessions that opened the app (15,495 / 15,495).
+- Five sessions were not marked as having opened the app.
+
+**What CDEBite should do**
+
+- Find out why five sessions have no app-open flag.
+- Check whether the app events happened in the expected order within each session.
+- Check whether the dataset includes customers who opened the app but left without completing the funnel.
+- Compare first-order and repeat-order promo use to understand how customers use discounts.
+
+**Important:** A 100% conversion rate is unusual. It might be caused by which events are included in the dataset, how the app collects events, or how the funnel is defined. We have not confirmed the cause. The results also do not prove that promotions caused customers to place orders.
 
 ### Data reliability
 
-Two previously observed limitations should be considered when interpreting business results:
+Two issues found earlier in the data must be considered when using the business results.
 
-- Raw GPS records: 80,073; current GPS fact records: 79,241 distinct pings. The additional 832 raw versions are not counted as extra unique pings.
-- Of 662 support records, 220 have unmatched order IDs. Retain and flag these records; do not silently allocate their refunds to existing orders.
+| Issue | What we found | What it means |
+|---|---|---|
+| GPS versions | 80,073 raw records; 79,241 distinct pings in the fact table | The additional 832 raw versions are not counted as extra unique GPS readings. |
+| Unmatched support tickets | 220 out of 662 support records have order IDs that could not be matched | Keep and flag these tickets. Do not assign their refunds to existing orders without a valid match. |
 
 ## 4. Reproduce the validation
 
-Run the following read-only queries using an authorized Snowflake role with SELECT access to the marts. These queries reproduce the independent SQL validation performed on 23 December 2026.
+Open a SQL worksheet in Snowflake. Use a role that has permission to read the MARTS schema and its tables (SELECT access). Run the two queries below. These are the same queries used on 23 December 2026. They only read data and do not change any tables. If the data has changed since that date, the results may also change.
+
+A few SQL functions used here:
+
+- COUNT counts records or non-NULL values in a column.
+- SUM adds values together.
+- AVG calculates the average of non-NULL values.
+- IFF checks a condition and returns one of two values. We use it to count records that meet a condition.
+- CASE lets us include values only when they meet a rule.
+- ROUND(..., 2) rounds a value to two decimal places.
+- NULLIF(..., 0) returns NULL when the divisor is zero, helping prevent division-by-zero errors.
+- Multiplying a fraction by 100 turns it into a percentage.
 
 ### Order metrics
 
@@ -131,15 +199,28 @@ SELECT
 FROM CDEBITE_DB.MARTS.FCT_APP_SESSIONS;
 ```
 
-For complete cross-engine reconciliation, run the same 15 metrics through the configured MetricFlow environment. Compare numeric values at the same decimal precision and multiply ratios by 100 when comparing to the displayed percentages. Confirm the earlier numeric outputs for the three metrics marked "SQL result recorded" rather than assuming a cross-engine match.
+### Finish checking the three remaining metrics
+
+Run all 15 metrics in the configured MetricFlow environment and compare the numbers with Snowflake SQL at the same number of decimal places. Multiply ratios by 100 when comparing them with the percentages shown in this document.
+
+The three metrics that still need their earlier MetricFlow results are:
+
+- average_delivered_order_value
+- average_delivery_minutes
+- estimated_matched_contribution
+
+Do not mark these three as matches until their MetricFlow results have also been checked.
 
 ## 5. Validation summary
 
-- SQL results obtained: 15/15 metrics.
-- Agreement with available recorded benchmarks: 12/12.
-- Remaining independent cross-engine comparisons: 3.
-- Business data limitations: low contribution coverage, unusually high observed conversion, unmatched support orders and repeated GPS versions.
+| Check | Result |
+|---|---|
+| Metrics that returned SQL results | 15 out of 15 |
+| Metrics that matched available earlier results | 12 out of 12 |
+| Metrics still waiting for comparison with earlier MetricFlow results | 3 |
 
-The platform makes these results and limitations visible for investigation. Validating a calculation does not automatically establish that its source data is complete or representative.
+The main limitations are low contribution coverage, the unusually high app conversion rate, unmatched support tickets and repeated GPS versions.
+
+The project helps the business see these numbers and problems. It is important to remember that a correct calculation does not automatically mean that the data used in the calculation is complete or represents every real business activity.
 
 Related documentation: [Data dictionary](DATA_DICTIONARY.md) and [dbt lineage](DBT_LINEAGE.md).

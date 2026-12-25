@@ -9,7 +9,7 @@
 `Objective`: Unified Multi-Source Ingestion & Dimensional Analytics Modeling in the On-Demand Food Delivery Domain
 
 
-Headquartered in Valencia, Spain, `CDEBite` is an on-demand `food delivery platform` that connects customers browsing menus on its mobile and web apps with local restaurants and couriers across Lisbon, Porto, Braga, and Coimbra in Portugal.
+Headquartered in Lisbon, Portugal, `CDEBite` is an on-demand `food delivery platform` that connects customers browsing menus on its mobile and web apps with local restaurants and couriers across Lisbon, Porto, Braga, and Coimbra in Portugal.
 
 As order volume has scaled rapidly, operational data has become fragmented across disconnected tools: transactional records in `Supabase PostgreSQL`, high-frequency clickstream and courier telemetry in `AWS S3 Parquet` partitions, and commercial/operational trackers maintained manually across `four Google Sheets`.
 
@@ -69,7 +69,7 @@ They are as follows:
 ### Note: 
 - To retrieve all Data stored on AWS, use your existing credentials to login and ensure you are in the Frankfurt Region.
   - However, the expectation is that your pipeline must be designed to extract the objects from s3.
-  - Full Permissions on s3 and SSM have been given to your user along with permissions to create Access and Secret Key.
+  - Full Permissions on s3 and SSM have been given to your user.
 
 #### DO NOT EXPOSE/PUSH THE KEYS ON GITHUB !!!!!!!!!!!.
 
@@ -139,6 +139,6 @@ Derive any insights from the Data Set, and any recommendations on what `CDEBite`
 A `Power Point` or something similar for presentation of the entire project to the management.
 Project submission will close on the `23rd of December, 2026`.
 
-Github link should be submitted via the link [HERE]().
+Github link should be submitted via the link [HERE](https://forms.gle/Xb2sibHQgytwELYy6).
 
 ###  PLEASE REACH OUT ON SLACK IF CLARIFICATION NEEDED.

@@ -1,33 +1,43 @@
 # CDEBite — Pull, Test and Run the Published Docker Image
 
-**Purpose:** Demonstrate that the CDEBite data pipeline works using a Docker image downloaded from GitHub Container Registry (GHCR), rather than rebuilding it from local source code.
+**Purpose:** Prove that we can download the published CDEBite Docker image and run the entire pipeline without building the image again from the code on our laptop.
 
-**Owner:** Salome Gabriel (Sallie25)
-**First successful end-to-end registry test:** 23 December 2026, approximately 11:15–11:17 AM WAT; 7/7 tasks succeeded in 1 minute 35 seconds.
-**Suggested repository location for this document:** `docs/GHCR_IMAGE_DEMO_RUNBOOK.md`
+- **Owner:** Salome Gabriel (Sallie25)
+- **First successful test using the published image:** 23 December 2026, around 11:15–11:17 AM WAT. All 7 tasks succeeded in 1 minute 35 seconds.
+- **Document location:** `docs/GHCR_IMAGE_DEMO_RUNBOOK.md`
+
+## What are we testing?
+
+A Docker image is a package containing our application code and the software it needs. A container is a running instance of that image.
+
+GitHub Container Registry (GHCR) is where we publish the image so it can be downloaded again. Our GitHub Actions workflow builds and publishes the image.
+
+We want to prove that the published image contains the Python code, Airflow DAG and dbt project needed to run the pipeline. A DAG is Airflow's definition of the tasks and their order.
+
+Docker Compose starts the containers that work together to run Airflow. For this demo, we will temporarily switch the Airflow containers to the downloaded image, run the pipeline, check the results, and then return to our normal local setup.
 
 ---
 
 ## 1. Before you begin
 
-This runbook is written for Bash on the existing CDEBite Linux environment. Run the steps in order. Do not paste the entire document into a terminal.
+A runbook is a step-by-step guide for doing a technical task. These steps are written for Bash on the existing CDEBite Linux setup. Run each command block in order. Do not paste the whole document into the terminal.
 
 You need:
 
 - Docker Engine and Docker Compose.
 - The CDEBite repository and its original working `docker-compose.yml`.
-- A working local Airflow environment, including PostgreSQL (Airflow's metadata database) and Redis.
-- The original local image, `cdebite-airflow:3.4.0`, so you can restore the environment.
-- The project `.env`, `airflow/.env`, valid AWS source and target profiles, Google service account credentials, PostgreSQL CA certificate, Snowflake pipeline and dbt private keys/passphrases, and dbt profile. Keep these private.
+- A working local Airflow setup, including PostgreSQL (which stores Airflow's settings and run history) and Redis.
+- The original local image, `cdebite-airflow:3.4.0`, so you can switch back to it after the demo.
+- The project `.env`, `airflow/.env`, valid AWS source and target profiles, Google service account credentials, PostgreSQL CA certificate, Snowflake pipeline and dbt private keys/passphrases, and dbt profile. Keep these files private and never commit them to GitHub.
 - Access to the source systems, S3 destination and Snowflake infrastructure.
 
-This is **a test on an already configured installation**, not a fresh-install guide for a new machine. A new engineer must first set up their own authorized infrastructure, credentials, file paths and Airflow database. The image alone cannot supply those prerequisites.
+This is **a test using an existing setup**, not a guide for setting up the project on a new computer. A new engineer must first set up the cloud resources, authorized credentials, file locations and Airflow database. The image supplies our packaged application, not those private settings and resources.
 
 ### What the test changes
 
-It temporarily replaces the five Airflow service containers with containers using the published GHCR image. It reuses the existing Airflow metadata database, Redis, configuration, logs and credentials.
+We temporarily replace the five Airflow containers with containers running the downloaded GHCR image. We keep the same Airflow metadata database, Redis, settings, logs and credentials.
 
-It does not intentionally replace PostgreSQL or Redis, recreate the AWS or Snowflake infrastructure, or modify the original Compose file. The pipeline will make its normal reads and writes to the data platform, so use only an authorized environment and be mindful of cloud compute charges.
+We do not intend to replace PostgreSQL or Redis, recreate AWS or Snowflake resources, or change the original Compose file. The pipeline still reads and writes real data as usual. Only run it in an environment you have permission to use. Running cloud services may cost money.
 
 **Never use** `docker compose down -v`, `docker system prune -a --volumes`, or `terraform destroy` as part of this demo.
 
@@ -35,7 +45,7 @@ It does not intentionally replace PostgreSQL or Redis, recreate the AWS or Snowf
 
 ## 2. Check the original environment
 
-Open a terminal in the project root:
+Open a terminal in the main project folder:
 
 ```bash
 cd ~/CDE-Capstone-Project-Cohort-3
@@ -54,9 +64,9 @@ docker compose --env-file airflow/.env -f docker-compose.yml ps
 docker image inspect cdebite-airflow:3.4.0 --format '{{.Id}}'
 ```
 
-Confirm that the five Airflow containers are healthy and use the local image, and PostgreSQL and Redis are healthy. If this is not your original setup, stop and investigate. If the original local image is missing, restore/build it using the original project instructions before continuing.
+Check that all five Airflow containers are healthy and use the local image. PostgreSQL and Redis must also be healthy. If the setup differs from what you expect, stop and find out why. If the local image is missing, follow the original project setup instructions to restore or build it first.
 
-Record the database container IDs and original Compose checksum for comparison later:
+Save the PostgreSQL and Redis container IDs and the original Compose file checksum. A checksum is a value calculated from a file's contents. Comparing it later helps us check that our original file did not change.
 
 ```bash
 docker inspect --format '{{.Name}} {{.Id}}' \
@@ -66,29 +76,29 @@ sha256sum docker-compose.yml
 docker system df
 ```
 
-Save the outputs privately. The Compose project name used throughout this guide is `cdebite`.
+Save the results somewhere private. The Compose project name in this guide is `cdebite`.
 
 ---
 
-## 3. Pause the DAG before replacing containers
+## 3. Pause the Airflow pipeline before replacing containers
 
 1. Open [http://localhost:8082](http://localhost:8082).
 2. Find `cdebite_data_pipeline`.
-3. Note whether the DAG is currently paused or unpaused, so you can restore that setting at the end.
+3. Make a note of whether the DAG was on or off before the test, so you can return it to that setting afterwards.
 4. Switch the DAG off (paused).
-5. Open **DAG Runs** and confirm there are no running or queued runs. Allow any existing run to finish before continuing.
+5. Open **DAG Runs** and confirm there are no running or queued runs. Wait for any existing run to finish before continuing.
 
 If the DAG disappears from the list after pausing, clear the **Paused state: Active Dags** filter and verify the toggle is off.
 
-Pausing stops automatic scheduling; it does not cancel a task that is already running or delete execution history.
+Pausing stops new automatically scheduled runs. It does not stop a task that is already running or delete past runs.
 
-Optional: run the SQL in section 9 now to capture a before-test baseline.
+Optional: run the SQL in section 9 now to save the row counts before the test so you can compare them with the counts afterwards.
 
 ---
 
 ## 4. Pull the published image from GHCR
 
-Use the exact version that was successfully tested:
+Download the exact image version used in the successful test. The export command saves its name in a shell variable so the following commands can reuse it.
 
 ```bash
 export CDEBITE_AIRFLOW_IMAGE="ghcr.io/sallie25/cdebite-airflow:8b88310266c968cd5050b70f7052c7370e02279d"
@@ -101,17 +111,17 @@ docker image inspect "$CDEBITE_AIRFLOW_IMAGE" \
     --format 'Image ID: {{.Id}} | Digests: {{json .RepoDigests}}'
 ```
 
-Expected digest for the original tested pull:
+Expected digest (the image's content ID) from the original successful download:
 
 ```text
 sha256:31928d49f7a149430e88669f94f6373a8ee68d424d4b001ec1bfb22e48ab688d
 ```
 
-A digest identifies exact image content. A tag is a name that can be updated. If reproducing the historical test and the digest has changed, stop and verify the intended artifact.
+A digest identifies the exact contents of an image. A tag is a label for an image and can be changed to point to a different image. If you are repeating the original test and the digest differs, stop and check that you have the right image.
 
-To demo a newer published release, deliberately substitute its confirmed commit tag. The `latest` tag can change. Do not blindly use `git rev-parse HEAD` unless that commit was published by CI/CD.
+To test a newer published image, use its confirmed Git commit tag. The `latest` tag can point to a different image over time. Do not use the current Git commit from `git rev-parse HEAD` unless the CI/CD workflow actually published that commit as an image.
 
-If the GHCR package is still public, a Docker Hub token is not needed to pull it. If access changes, use an authorized GHCR login; never expose tokens on screen.
+If the GHCR package is still public, you do not need a Docker Hub token to download it. If the package becomes private, sign in to GHCR using credentials that have permission to pull the image. Never show tokens on screen.
 
 ### Where was it downloaded?
 
@@ -121,13 +131,13 @@ docker info --format '{{.DockerRootDir}}'
 docker system df
 ```
 
-Docker manages the downloaded image layers in its own storage (which can also involve a separate containerd store). It is not downloaded as a regular file into the project directory. Do not manually delete files from Docker storage.
+Docker stores the parts of the image in its own storage, sometimes using a separate containerd store. The image is not saved as an ordinary file inside the project folder. Let Docker manage its storage; do not delete those files by hand.
 
 ---
 
 ## 5. Smoke-test the image by itself
 
-A smoke test is a quick check that the necessary components are present and can load. This command runs a temporary container, without the project's local source-file mounts or live credentials. It does not execute the data pipeline.
+A smoke test is a quick check that the basic parts of an application are present and work. This command starts a temporary container and checks whether the required Python packages, Airflow, dbt and project files are inside the image. It does not use the local project code or live credentials, and it does not run the pipeline.
 
 ```bash
 docker run --rm \
@@ -163,22 +173,22 @@ print(\"Python dependencies available\")
     '
 ```
 
-For the tested release, expect Airflow 3.4.0, dbt Core 1.12.8, dbt Snowflake adapter 1.12.6 and Linux headers 6.12.122-1+deb13u0+dhi0. A later release may have different versions.
+The image used for the original test had Airflow 3.4.0, dbt Core 1.12.8, dbt Snowflake adapter 1.12.6 and Linux headers 6.12.122-1+deb13u0+dhi0. Newer images may use different versions.
 
-Stop if the command fails. Checking a package version is not a full vulnerability scan.
+Stop if any check fails. Seeing the expected package version does not mean that every security weakness in the image has been checked.
 
 ---
 
 ## 6. Create and edit a temporary Compose file
 
-Keep the original configuration intact.
+Make a separate copy of the Compose file so we can test the image without changing the working setup. A bind mount makes a file or folder on the laptop available inside a container. If the mount covers a file already inside the image, the container sees the laptop's file instead of the packaged copy.
 
 ```bash
 cp -i docker-compose.yml docker-compose.registry-test.yml
 code docker-compose.registry-test.yml
 ```
 
-If prompted to overwrite an existing copy, decline unless you have confirmed it is an obsolete test file.
+If the copy already exists, do not overwrite it unless you have checked that it is an old test file you no longer need.
 
 ### Change A: use the registry image
 
@@ -194,43 +204,43 @@ Replace with:
 image: ${CDEBITE_AIRFLOW_IMAGE}
 ```
 
-Keep the original project name `cdebite` and the remaining services, networks and volumes. The `build:` configuration can remain because the startup command will explicitly prevent a build.
+Keep the project name `cdebite`, the other services, networks and storage volumes. We can leave the `build:` section because the command used to start the containers will tell Docker not to build an image.
 
-### Change B: remove every local DAG bind mount
+### Change B: remove every mount that supplies the DAG from the laptop
 
-Find and remove **both** entries if present, including the worker-specific one:
+Find and remove **both** of these lines if they exist. This ensures Airflow uses the DAG stored inside the image, including in the worker container.
 
 ```yaml
 - ${AIRFLOW_PROJ_DIR:-.}/dags:/opt/airflow/dags
 - ./airflow/dags:/opt/airflow/dags
 ```
 
-These entries may be in separate sections: one in the shared Airflow configuration and another specifically under `airflow-worker`.
+The lines may be in different places: one in the shared Airflow settings and the other under `airflow-worker`.
 
-### Change C: remove the local loader bind mount
+### Change C: remove the mount that supplies the loader script from the laptop
 
-Remove the volume entry whose **container destination** is:
+Remove the mount line that points to this path inside the container:
 
 ```text
 /opt/cdebite/load_snowflake.py
 ```
 
-Do not delete the script from your laptop. We only want to remove the temporary Compose reference to the host copy.
+Do not delete the script from your laptop. We only want to stop the temporary Compose file from using the copy on the laptop. The container must use the loader packaged in the image.
 
-### Keep runtime mounts
+### Keep the settings and credential mounts
 
 Leave the configuration, logs, plugins, AWS credentials, project environment file, Google service account JSON, PostgreSQL certificate, Snowflake keys/passphrase files and dbt profile mounts unchanged.
 
-If an updated version of Compose mounts other local Python, dbt, or application code over packaged paths, review those mounts too before claiming the test uses only packaged application code. Do not remove runtime credential mounts.
+If a newer Compose file also mounts local Python, dbt or other code on top of files inside the image, check those mounts too. Otherwise we cannot claim that the pipeline is running only the packaged code. Keep mounts needed for credentials and runtime settings.
 
-### Validate the temporary configuration
+### Check the temporary Compose file
 
 ```bash
 grep -nE '/opt/airflow/dags|/opt/cdebite/load_snowflake.py' \
     docker-compose.registry-test.yml
 ```
 
-For the tested configuration, no matching mount lines should remain.
+For the original tested setup, the first command should return no matching mount lines.
 
 ```bash
 docker compose --env-file airflow/.env \
@@ -244,13 +254,13 @@ git diff -- docker-compose.yml
 
 The Airflow services should reference the chosen GHCR tag. PostgreSQL should still be `postgres:16` and Redis should still be `redis:7.2-bookworm` for the original setup. The original Compose file should remain unchanged.
 
-Do not display the entire resolved Compose configuration in a public demo, since it may contain sensitive values.
+Do not show the full Compose configuration after Docker has filled in its variables. It may contain private settings or credentials.
 
 ---
 
 ## 7. Replace only the Airflow containers
 
-Double-check that the DAG is paused, no runs are active or queued, and PostgreSQL and Redis are healthy.
+Make sure the DAG is paused, no runs are running or waiting, and PostgreSQL and Redis are healthy. The next command replaces only the five listed Airflow containers.
 
 ```bash
 docker compose \
@@ -276,7 +286,7 @@ docker compose \
 | `--no-deps` | Do not start or recreate dependency services. |
 | `--force-recreate` | Replace the selected containers. |
 
-### Verify service health and image identity
+### Check that the containers are healthy and use the right image
 
 ```bash
 docker compose --env-file airflow/.env \
@@ -293,9 +303,9 @@ docker inspect --format '{{.Name}} {{.Id}}' \
     cdebite-postgres-1 cdebite-redis-1
 ```
 
-Wait until all seven services show healthy. All five Airflow containers should use the GHCR image with the same image ID as the downloaded image. Compare PostgreSQL and Redis IDs with section 2: they should be unchanged.
+Wait until all seven services show healthy. All five Airflow containers should use the GHCR image with the same image ID as the downloaded image. Compare PostgreSQL and Redis container IDs with those saved in section 2. They should be the same.
 
-### Verify actual mounts and packaged code
+### Check that the containers are using the packaged code
 
 ```bash
 for service in airflow-worker airflow-dag-processor; do
@@ -312,9 +322,9 @@ docker exec cdebite-airflow-dag-processor-1 ls -l \
     /opt/airflow/dags/cdebite_pipeline.py
 ```
 
-Neither worker nor DAG processor should have a local application mount over the packaged DAG or loader paths. Check the list for other mounts hiding packaged application code. Expected credential mounts are allowed.
+Neither the worker nor the DAG processor should have a mount that replaces the packaged DAG or loader with a file on the laptop. Check for other mounts that could hide packaged code. The credential mounts are expected and should remain.
 
-**If the worker still uses a local DAG mount:** edit only the temporary Compose file to remove its remaining worker-specific entry, validate the file again, then recreate just the worker:
+**If the worker still uses a local DAG mount:** edit only the temporary Compose file to remove its remaining worker-specific entry, check the file again, then replace only the worker container:
 
 ```bash
 docker compose --env-file airflow/.env \
@@ -322,17 +332,17 @@ docker compose --env-file airflow/.env \
     up -d --no-build --pull never --no-deps --force-recreate airflow-worker
 ```
 
-Repeat the health and mount checks before proceeding.
+Check the container's health and mounts again before moving on.
 
 ---
 
-## 8. Run the end-to-end demo
+## 8. Run the complete pipeline using the downloaded image
 
 1. Open [http://localhost:8082](http://localhost:8082).
 2. Find `cdebite_data_pipeline` (clear any Active Dags filter if necessary).
 3. Confirm no run is active or queued.
 4. Unpause the DAG.
-5. Check again for a run that may have been scheduled automatically; if none is active, click **Trigger** once. If one starts automatically, let it finish before deciding whether another manual run is needed.
+5. Check again to see if Airflow has started or queued a scheduled run. If there is no active or queued run, click **Trigger** once. If one starts automatically, let it finish before deciding whether another manual run is needed.
 6. Open the new run in Graph view and wait until all seven tasks are green.
 
 Expected flow:
@@ -349,9 +359,9 @@ flowchart LR
     F --> G[pipeline_completed]
 ```
 
-The three extraction tasks can run in parallel. Snowflake loading waits for all of them to succeed. dbt then transforms and tests the data.
+The three extraction tasks can run at the same time. Snowflake loading waits until all three finish successfully. dbt then cleans, combines, models and tests the data.
 
-Capture evidence:
+Save proof of the successful run:
 
 - The GHCR image tag and healthy container status.
 - The new run ID, timestamps, duration and all seven green tasks.
@@ -360,15 +370,15 @@ Capture evidence:
 
 Do not expose credentials, keys, passphrases or sensitive log content in screenshots.
 
-If any task fails, inspect that task's logs, and do not claim success or repeatedly trigger runs. Pause the DAG and wait for any remaining run to reach a terminal state before restoring the environment.
+If a task fails, read its logs to find the problem. Do not claim that the demo succeeded or keep triggering new runs. Pause the DAG and wait until all remaining runs have finished or failed before switching back to the original setup.
 
 ---
 
 ## 9. Verify the data in Snowflake
 
-Open a Snowflake SQL worksheet using an authorized read role with access to RAW and MARTS. These queries only read data.
+Open a SQL worksheet in Snowflake. Use a role that has permission to read RAW and MARTS. These queries only read data; they do not change any tables.
 
-### RAW dataset reconciliation
+### Check row counts in all 12 RAW datasets
 
 ```sql
 SELECT 'USERS' AS DATASET, COUNT(*) AS TOTAL_ROWS FROM CDEBITE_DB.RAW.USERS
@@ -385,7 +395,7 @@ UNION ALL SELECT 'APP_EVENTS', COUNT(*) FROM CDEBITE_DB.RAW.APP_EVENTS
 UNION ALL SELECT 'DRIVER_GPS_PINGS', COUNT(*) FROM CDEBITE_DB.RAW.DRIVER_GPS_PINGS;
 ```
 
-Historical baseline (23 December 2026):
+Row counts recorded on 23 December 2026 (use them as a historical reference):
 
 | Dataset | Rows |
 |---|---:|
@@ -403,7 +413,7 @@ Historical baseline (23 December 2026):
 | DRIVER_GPS_PINGS | 80,073 |
 | **Total** | **235,793** |
 
-### Verify the fact table grain and duplicate keys
+### Check whether each fact table has one row for each intended record
 
 ```sql
 SELECT
@@ -428,15 +438,15 @@ FROM CDEBITE_DB.MARTS.FCT_APP_SESSIONS;
 | GPS_PINGS | 79,241 | 79,241 | 0 |
 | APP_SESSIONS | 15,500 | 15,500 | 0 |
 
-The GPS RAW dataset retains 832 extra source versions. The downstream model deduplicates them, so the difference between 80,073 raw rows and 79,241 unique GPS facts is expected.
+The GPS RAW table keeps 832 extra source versions. The fact model removes repeated versions, so 80,073 raw rows and 79,241 unique GPS fact rows are expected. The EXCESS_OR_NULL_KEYS result is the total row count minus the number of different non-null keys. Zero means the check found no repeated or missing keys.
 
-If new source data has arrived, counts may legitimately change. Compare against the before-test baseline and extraction/load logs rather than insisting the historical numbers must always match. Stable row counts and unique keys support safe reruns on unchanged data; they do not by themselves prove every payload stayed identical or prove handling of new and late-arriving data.
+If new data has arrived, the row counts may change. Compare the counts with those you saved before the test and check the extraction and loading logs. When the source data has not changed, unchanged row counts and unique keys provide evidence of idempotency (rerunning without unwanted duplicate records). These checks alone do not prove that every data value stayed the same or that new and late-arriving data are handled correctly.
 
 ---
 
 ## 10. Restore the original working setup
 
-Do this after the demo, or if you need to roll back a failed demo. Keep the temporary file until restoration is confirmed.
+Follow these steps after a successful or failed demo to return to the original setup. Keep the temporary Compose file until you have confirmed that the original setup works again.
 
 1. Pause the DAG again.
 2. Verify no DAG runs are running or queued.
@@ -465,7 +475,7 @@ docker compose \
     airflow-triggerer
 ```
 
-### Verify restoration before cleanup
+### Check the original setup before deleting the temporary file
 
 ```bash
 docker compose --env-file airflow/.env -f docker-compose.yml ps
@@ -494,13 +504,13 @@ Confirm:
 - The original Compose checksum still matches.
 - Airflow shows the original DAG and previous execution history, including the demo run.
 
-Restore the original DAG pause setting only after these checks. If you want to stop future automatic runs or avoid unnecessary cloud compute, leave it paused intentionally.
+Return the DAG to its original on/off setting only after completing the checks. You can leave it paused on purpose if you want to stop automatic runs and avoid unnecessary cloud costs.
 
 ---
 
 ## 11. Clean up only the temporary test resources
 
-After successful restoration, remove the temporary file:
+Once the original setup is working again, delete only the temporary Compose file:
 
 ```bash
 rm -i docker-compose.registry-test.yml
@@ -508,9 +518,9 @@ rm -i docker-compose.registry-test.yml
 
 ### Optional: remove the downloaded local image
 
-You do not have to delete it. Keeping it can make later demos faster but takes disk space.
+You can keep the downloaded image for another demo. This saves download time later but uses disk space.
 
-First ensure the image is not used by any container (including stopped containers):
+First check that no container, including a stopped container, still uses the downloaded image:
 
 ```bash
 docker ps -a --filter "ancestor=$CDEBITE_AIRFLOW_IMAGE" \
@@ -530,11 +540,113 @@ docker compose --env-file airflow/.env -f docker-compose.yml ps
 git status --short --branch
 ```
 
-Do not force image removal if Docker reports a conflict; investigate first. If other tags or images share the layers, disk savings can be smaller than the displayed image size.
+If Docker refuses to remove the image, stop and find out why rather than forcing deletion. Docker can share image layers between images, so deleting one image may free less space than its displayed size.
 
-This only removes the specified local image/tag. It does not remove the GHCR package, the local development image, AWS or Snowflake data, or Airflow history.
+This removes only the chosen downloaded image or tag from the laptop. It does not delete the GHCR package, the original local image, cloud data or Airflow run history.
 
 Do not commit the temporary Compose file or credentials. Save this runbook under `docs/` in your repository and commit only the intended documentation changes.
+
+---
+
+## Failure Notifications
+
+The CDEBite pipeline sends an automatic email when a task fails after all its retries.
+
+The updated Airflow DAG was tested locally, merged into the main branch and packaged into a new Docker image through GitHub Actions.
+
+### Configure Email Notifications
+
+Email credentials are not included in the Docker image. They must be configured in Airflow after deployment.
+
+Create the following SMTP connection in Airflow under Admin > Connections:
+
+| Setting | Value |
+|---|---|
+| Connection ID | `cdebite_smtp` |
+| Connection type | SMTP |
+| Host | `smtp.gmail.com` |
+| Port | 587 |
+| Login | Your Gmail address |
+| Password | Your Google app password |
+| From email | Your Gmail address |
+| Disable TLS | Off |
+| Disable SSL | On |
+| Connection timeout | 30 seconds |
+
+Create an Airflow variable under Admin > Variables:
+
+| Setting | Value |
+|---|---|
+| Key | `cdebite_alert_email` |
+| Value | Email address that should receive alerts |
+
+Ensure Airflow's Fernet encryption is configured before saving credentials. Do not commit passwords or app passwords to GitHub.
+
+### Updated Published Image
+
+On 25 December 2026, GitHub Actions successfully built and published the updated Docker image after pull request #5 was merged.
+
+The following commit-specific image was downloaded and verified:
+
+```bash
+IMAGE="ghcr.io/sallie25/cdebite-airflow"
+COMMIT="10afbb8e60626ab9fc0a70c135066204c045b4e0"
+
+docker pull "$IMAGE:$COMMIT"
+```
+
+The image was published with both a `latest` tag and a commit-specific tag.
+
+Recorded image digest:
+
+```text
+sha256:ab39db7623b396642dc0e97d593750bb96dbc808a8c6546cf95a8c01d961f1e8
+```
+
+At the time of verification, both tags pointed to the same image. The `latest` tag may point to a newer image after future updates.
+
+### Verify the Notification Code
+
+Check that the published image contains the updated DAG:
+
+```bash
+docker run --rm --entrypoint grep \
+    "$IMAGE:$COMMIT" \
+    -nE "SmtpNotifier|cdebite_smtp|cdebite_alert_email|failure_notification" \
+    /opt/airflow/dags/cdebite_pipeline.py
+```
+
+Check that the SMTP notifier is installed:
+
+```bash
+docker run --rm --entrypoint python "$IMAGE:$COMMIT" \
+    -c "from airflow.providers.smtp.notifications.smtp import SmtpNotifier; print('SMTP notifier is available')"
+```
+
+### Verification Results
+
+| Check | Result |
+|---|---|
+| Normal test email received | Passed |
+| Automatic failure email received | Passed |
+| Two automatic retries verified | Passed |
+| Updated local production pipeline | All 7 tasks succeeded in 64 seconds |
+| Ruff linting | Passed |
+| Airflow DAG import errors | None |
+| GitHub Actions workflow | Passed |
+| Updated Docker image downloaded from GHCR | Passed |
+| Packaged DAG matches local DAG | Passed |
+| SMTP notifier available inside published image | Passed |
+
+The email delivery and full pipeline tests were performed in the local Airflow environment. The published image was separately checked to confirm that it contained the updated DAG and SMTP notifier.
+
+### Limitations
+
+Failure notifications work when Airflow is running and can connect to the email server.
+
+If Airflow stops completely, the laptop is switched off, or the internet connection is unavailable, email notifications may not be delivered.
+
+Independent monitoring of Airflow availability remains a future improvement.
 
 ---
 
@@ -554,9 +666,9 @@ Do not commit the temporary Compose file or credentials. Save this runbook under
 
 ## Notes and limitations
 
-- The published image was tested successfully on the existing CDEBite installation, not on a completely new machine with no prior setup.
-- The original CI/CD checks include Python quality checks, dbt parsing, Terraform validation, Git secret detection and Docker build/smoke tests. Trivy was removed by agreement; a comprehensive image vulnerability or embedded-secret scan is not claimed.
-- The successful historical run and image version are recorded here; the Snowflake reconciliation and restoration steps are instructions for each demo, not a claim that those subsequent steps had already been completed when this runbook was written.
+- The downloaded image successfully ran the pipeline on the existing CDEBite setup. We did not test a fresh installation on a completely new computer.
+- The original CI/CD workflow checks Python code quality, whether dbt can read its project files, Terraform configuration, secrets in Git, and whether Docker can build and smoke-test the image. Trivy (an image security scanner) was removed by agreement. This does not mean that the image was fully scanned for security weaknesses or secrets stored inside it.
+- This document records the original successful run and its image version. The Snowflake data checks and steps for returning to the original setup are instructions for each demo. We are not claiming those later steps had already been completed when the runbook was written.
 
 ## Docker reference
 
