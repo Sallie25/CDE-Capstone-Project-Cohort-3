@@ -4,6 +4,7 @@ import logging
 from datetime import timedelta
 
 import pendulum
+from airflow.providers.smtp.notifications.smtp import SmtpNotifier
 from airflow.providers.standard.operators.bash import BashOperator
 from airflow.providers.standard.operators.empty import EmptyOperator
 from airflow.sdk import DAG
@@ -37,6 +38,22 @@ def report_failure(context):
         task.run_id,
     )
 
+# Send an email after a task has used all its retries.
+failure_notification = SmtpNotifier(
+    smtp_conn_id="cdebite_smtp",
+    to="{{ var.value.cdebite_alert_email }}",
+    subject="CDEBite Alert - {{ ti.task_id }} failed",
+    html_content="""
+        <h2>CDEBite Pipeline Failure Alert</h2>
+
+        <p><b>DAG:</b> {{ ti.dag_id }}</p>
+        <p><b>Task:</b> {{ ti.task_id }}</p>
+        <p><b>Run ID:</b> {{ ti.run_id }}</p>
+        <p><b>Status:</b> Failed after all retries.</p>
+
+        <p>Please open Airflow and check the failed task logs.</p>
+    """,
+)
 
 # Default settings applied to pipeline tasks.
 default_args = {
@@ -44,7 +61,10 @@ default_args = {
     "retries": 2,
     "retry_delay": timedelta(minutes=3),
     "execution_timeout": timedelta(minutes=45),
-    "on_failure_callback": report_failure,
+    "on_failure_callback": [
+        report_failure,
+        failure_notification,
+    ],
 }
 
 
